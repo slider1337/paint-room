@@ -51,10 +51,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          export PAINT_PASSWORD=$(openssl rand -hex 24)
-          bash deploy/password.sh
           docker network create benna-web
-          trap 'docker compose down; rm -f htpasswd' EXIT
+          trap 'docker compose down' EXIT
           docker compose up -d --build --wait --wait-timeout 90
           docker compose exec -T web nginx -t
           address=$(docker inspect -f '{{(index .NetworkSettings.Networks "benna-web").IPAddress}}' "$(docker compose ps -q web)")
@@ -69,5 +67,4 @@ jobs:
           DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
           DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          PAINT_PASSWORD: ${{ secrets.PAINT_PASSWORD }}
         run: bash deploy/ship.sh

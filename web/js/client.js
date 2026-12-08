@@ -79,7 +79,7 @@ form.onsubmit = event => {
         room.hidden = true;
         form.hidden = false;
         submit.disabled = false;
-        status.value = 'Connection closed. Please sign in again.';
+        status.value = 'Connection closed. Please rejoin the room.';
     };
 };
 

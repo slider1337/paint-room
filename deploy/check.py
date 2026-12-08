@@ -11,11 +11,8 @@ host = os.environ.get("PAINT_HOST", "paint-room.de")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
-def check(path, expected, *, auth=True, origin=None):
+def check(path, expected, *, origin=None):
     headers = {"Host": host}
-    if auth and "PAINT_PASSWORD" in os.environ:
-        credentials = ("benna:" + os.environ["PAINT_PASSWORD"]).encode()
-        headers["Authorization"] = "Basic " + base64.b64encode(credentials).decode()
     if origin:
         key = base64.b64encode(os.urandom(16)).decode()
         headers.update({"Origin": origin, "Connection": "Upgrade", "Upgrade": "websocket",
@@ -46,7 +43,4 @@ check("/composer.json", 404)
 check("/wss2/paintroom", 403, origin="https://example.org")
 for route in ["/paintroom", "/wss2/paintroom"]:
     check(route, 101, origin="https://" + host)
-if "PAINT_PASSWORD" in os.environ:
-    check("/", 401, auth=False)
-    check("/wss2/paintroom", 401, auth=False, origin="https://" + host)
 print("Static site and WebSocket proxy OK")

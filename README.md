@@ -56,27 +56,23 @@ because it adds a stroke to the canvas.
 Use an existing nginx-proxy and acme-companion on the external Docker network
 `benna-web`. Point the DNS name at the proxy first. Both `paint-room.de` and `www.paint-room.de` must resolve to the proxy.
 
-From the project directory on a server with Docker Compose v2 and OpenSSL:
+From the project directory on a server with Docker Compose v2:
 
 ```sh
 bash deploy/start.sh
 ```
 
-On first start enter a password for the Basic Auth account `benna`. Keep the
-generated htpasswd file out of Git. The web service checks the password for
-both the page and WebSocket upgrades. Each person still chooses a separate
-display name. The proxy must forward Host, Origin and Upgrade unchanged and
+Access is public. Anyone can choose an available display name, draw and clear
+the shared canvas. The proxy must forward Host, Origin and Upgrade unchanged and
 terminate HTTPS. Only web joins benna-web and advertises VIRTUAL_HOST,
 VIRTUAL_PORT and ACME_HOST. No host ports are published. The PHP worker runs
 on a separate internal network shared only with web.
 
-Check `docker compose ps` and `docker compose logs --tail=50`. An unauthenticated
-HTTPS request should return 401 after certificate issuance. To rotate the password,
-run `read -rsp 'New password: ' PAINT_PASSWORD` followed by
-`PAINT_PASSWORD="$PAINT_PASSWORD" bash deploy/password.sh`, `unset PAINT_PASSWORD`
-and `docker compose up -d --force-recreate --no-deps web`. A worker restart
-clears the in-memory canvas. The container CI test uses an isolated network
-and a randomly generated test password.
+Check `docker compose ps` and `docker compose logs --tail=50`. Both HTTPS
+hostnames should return 200 without credentials after certificate issuance.
+The container tests check the page and both WebSocket routes anonymously,
+including rejection of connections from unrelated origins. Restarting the
+worker clears the in-memory canvas.
 
 ## Automatic deployment
 
@@ -93,8 +89,8 @@ Configure GitHub Actions for this repository:
 - Variables: DEPLOY_USER and DEPLOY_SSH_KNOWN_HOSTS (verified OpenSSH known_hosts
   entry for the SSH endpoint). DEPLOY_HOST defaults to server-2026.benna.me and
   DEPLOY_PORT to 22. Use the matching host key entry if overriding either.
-- Secrets: DEPLOY_SSH_KEY (private SSH key) and PAINT_PASSWORD (web login for benna).
+- Secret: DEPLOY_SSH_KEY (private SSH key).
 - The SSH account needs Docker Compose v2, access to the existing benna-web network
   and write access to /opt/paint-room. Provision the directory once if necessary.
 - Run the PHP quality workflow on master after adding any missing settings.
-  Check both HTTPS hostnames for a valid certificate and a 401 without credentials.
+  Check both HTTPS hostnames for a valid certificate and HTTP 200 without credentials.

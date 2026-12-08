@@ -2,7 +2,7 @@
 set -euo pipefail
 
 missing=()
-for name in DEPLOY_USER DEPLOY_SSH_KNOWN_HOSTS DEPLOY_SSH_KEY PAINT_PASSWORD; do
+for name in DEPLOY_USER DEPLOY_SSH_KNOWN_HOSTS DEPLOY_SSH_KEY; do
     [[ -n ${!name:-} ]] || missing+=("$name")
 done
 if (( ${#missing[@]} )); then
@@ -20,8 +20,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 printf '%s\n' "$DEPLOY_SSH_KEY" > "$tmp/key"
 printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$tmp/hosts"
-(cd "$tmp" && bash "$OLDPWD/deploy/password.sh")
-unset DEPLOY_SSH_KEY PAINT_PASSWORD
+unset DEPLOY_SSH_KEY
 cp compose.yaml "$tmp/"
 printf 'PAINT_TAG=%s\n' "$PAINT_TAG" > "$tmp/.env"
 remote=(ssh -i "$tmp/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
@@ -30,5 +29,5 @@ root=/opt/paint-room
 dir="$root/releases/$release"
 "${remote[@]}" "set -e; umask 077; docker network inspect benna-web >/dev/null; mkdir -p '$root/releases'; mkdir '$dir'"
 docker save "paint-room-worker:$PAINT_TAG" "paint-room-web:$PAINT_TAG" | gzip -1 | "${remote[@]}" 'docker load'
-tar -C "$tmp" -czf - compose.yaml .env htpasswd | "${remote[@]}" "cd '$dir' && tar -xzf -"
+tar -C "$tmp" -czf - compose.yaml .env | "${remote[@]}" "cd '$dir' && tar -xzf -"
 "${remote[@]}" "bash -s -- '$dir'" < deploy/activate.sh
