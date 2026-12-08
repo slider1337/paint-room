@@ -1,63 +1,31 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-	<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
-	<title>Paint-Room</title>
-	<link rel="shortcut icon" href="favicon.ico" type="image/x-icon" /> 
-	<link rel="stylesheet" href="css/vendor/bootstrap.min.css">
-	<link rel="stylesheet" href="css/vendor/bootstrap-theme.min.css">
-	<link rel="stylesheet" href="css/login.css">
-	<link rel="stylesheet" href="css/paint-room.css">
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Paint Room</title>
+    <link rel="icon" href="favicon.ico">
+    <link rel="stylesheet" href="css/paint-room.css">
+    <script type="module" src="js/client.js"></script>
 </head>
 <body>
-	<div class="panel panel-default" id="paint-room">
-		<div class="panel-heading" id="paint-header">
-			<h3 class="panel-title"><img alt="Paint-Room Logo" src="img/paint-room.png" class="glyphicon logo"> Paint Room</h3>
-		</div>
-		<div class="panel-body" id="paint-body">
-			<div class="row">
-				<div class="col-md-8" id="paint-sketch">
-					<canvas id="paint-canvas" width="800" height="500"></canvas>
-				</div>
-				<div class="panel panel-default col-md-4" style="padding: 0px; margin-bottom: 0px;">
-						<div class="panel-heading">Users</div>
-						<div class="panel-body" style="padding: 0px;">
-						<ul id="paint-member-list" class="list-group"></ul>
-					</div>
-				</div>
-				
-			</div>
-		</div>
-		<div class="panel-footer" id="paint-controls">
-			<button type="button" class="btn btn-default navbar-btn" onclick="paintRoomClient.redraw();">Redraw</button>
-			<button type="button" class="btn btn-default navbar-btn" onclick="paintRoomClient.clear();">Clear</button>
-		</div>
-	</div>
-	
-	<div class="container" id="paint-room-login">
-		<form>
-			<h2>Please sign in</h2>
-			<input type="text" class="form-control" placeholder="Username" name="username" required autofocus>
-			<button class="btn btn-lg btn-primary btn-block submit-login" type="button">Sign in</button>
-		</form>
-	</div>
-	
-	<!-- Include js at last for performance -->	
-	<script type="text/javascript" src="js/vendor/jquery.min.js"></script>
-	<script type="text/javascript" src="js/vendor/class.js"></script>
-	<script type="text/javascript" src="js/vendor/bootstrap.min.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintPosition.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintPencil.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintStrategyPencil.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomCanvas.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomMessageHandler.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomUserAddHandler.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomUserRemoveHandler.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomTextHandler.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomLoginHandler.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomPaintHandler.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomPaintClearHandler.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomRouter.js"></script>
-	<script type="text/javascript" src="js/PaintRoom/PaintRoomClient.js"></script>
+    <header><img src="img/paint-room.png" alt="" width="40" height="40"> Paint Room</header>
+    <form id="paint-room-login">
+        <h1>Please sign in</h1>
+        <label for="username">Username</label>
+        <input id="username" name="username" required autofocus maxlength="64" pattern="[a-zA-Z0-9]+" autocomplete="username">
+        <button>Sign in</button>
+        <output role="alert"></output>
+    </form>
+    <main id="paint-room" hidden>
+        <section>
+            <canvas id="paint-canvas" width="800" height="500" aria-label="Shared drawing canvas"></canvas>
+            <div class="controls">
+                <button id="redraw">Redraw</button>
+                <button id="clear">Clear</button>
+            </div>
+        </section>
+        <aside><h2>Users</h2><ul id="paint-member-list"></ul></aside>
+    </main>
 </body>
 </html>

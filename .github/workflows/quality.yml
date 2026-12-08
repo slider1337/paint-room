@@ -1,0 +1,31 @@
+name: PHP quality
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: pcntl, posix, mbstring, dom, xml, xmlwriter, simplexml
+          coverage: xdebug
+          tools: composer:v2
+      - run: composer validate --strict
+      - run: composer install --prefer-dist --no-interaction
+      - run: composer audit
+      - run: composer analyse
+      - run: composer coverage
+        env:
+          XDEBUG_MODE: coverage
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: |
+          php bin/start.php start -d
+          trap 'php bin/start.php stop' EXIT
+          node --test tests/socket.mjs
