@@ -50,3 +50,31 @@ and browser code are outside this metric. With a fresh local worker on port
 8080, run `node --test tests/socket.mjs` (Node 24) to check both routes,
 drawing and disconnect notifications. Use an isolated worker for this test
 because it adds a stroke to the canvas.
+
+## Docker behind nginx-proxy
+
+Use an existing nginx-proxy and acme-companion on the external Docker network
+`benna-web`. Point the DNS name at the proxy first. The default hostname is
+`paint.benna.me`. For another name, put `PAINT_HOST=your.domain` in .env.
+
+From the project directory on a server with Docker Compose v2 and OpenSSL:
+
+```sh
+bash deploy/start.sh
+```
+
+On first start enter a password for the Basic Auth account `benna`. Keep the
+generated htpasswd file out of Git. The web service checks the password for
+both the page and WebSocket upgrades. Each person still chooses a separate
+display name. The proxy must forward Host, Origin and Upgrade unchanged and
+terminate HTTPS. Only web joins benna-web and advertises VIRTUAL_HOST,
+VIRTUAL_PORT and ACME_HOST. No host ports are published. The PHP worker runs
+on a separate internal network shared only with web.
+
+Check `docker compose ps` and `docker compose logs --tail=50`. An unauthenticated
+HTTPS request should return 401 after certificate issuance. To rotate the password,
+run `read -rsp 'New password: ' PAINT_PASSWORD` followed by
+`PAINT_PASSWORD="$PAINT_PASSWORD" bash deploy/password.sh`, `unset PAINT_PASSWORD`
+and `docker compose up -d --force-recreate --no-deps web`. A worker restart
+clears the in-memory canvas. The container CI test uses an isolated network
+and a randomly generated test password.
