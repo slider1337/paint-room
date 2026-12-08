@@ -7,7 +7,7 @@ import sys
 import urllib.request
 
 address = sys.argv[1]
-host = os.environ.get("PAINT_HOST", "paint.benna.me")
+host = os.environ.get("PAINT_HOST", "paint-room.de")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 

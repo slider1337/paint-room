@@ -54,8 +54,7 @@ because it adds a stroke to the canvas.
 ## Docker behind nginx-proxy
 
 Use an existing nginx-proxy and acme-companion on the external Docker network
-`benna-web`. Point the DNS name at the proxy first. The default hostname is
-`paint.benna.me`. For another name, put `PAINT_HOST=your.domain` in .env.
+`benna-web`. Point the DNS name at the proxy first. Both `paint-room.de` and `www.paint-room.de` must resolve to the proxy.
 
 From the project directory on a server with Docker Compose v2 and OpenSSL:
 
@@ -78,3 +77,24 @@ run `read -rsp 'New password: ' PAINT_PASSWORD` followed by
 and `docker compose up -d --force-recreate --no-deps web`. A worker restart
 clears the in-memory canvas. The container CI test uses an isolated network
 and a randomly generated test password.
+
+## Automatic deployment
+
+After PHP, WebSocket and container checks pass, pushes to master and manual
+runs on master transfer the two tested images over SSH to the production
+Docker host. Pull requests run the checks without production credentials.
+Each release uses a private directory under /opt/paint-room/releases.
+The current symlink advances after Compose health checks pass. A health
+check failure attempts to restart the preceding release. Deployment resets
+the in-memory canvas. No other Compose projects are updated.
+
+Configure GitHub Actions for this repository:
+
+- Variables: DEPLOY_USER and DEPLOY_SSH_KNOWN_HOSTS (verified OpenSSH known_hosts
+  entry for the SSH endpoint). DEPLOY_HOST defaults to server-2026.benna.me and
+  DEPLOY_PORT to 22. Use the matching host key entry if overriding either.
+- Secrets: DEPLOY_SSH_KEY (private SSH key) and PAINT_PASSWORD (web login for benna).
+- The SSH account needs Docker Compose v2, access to the existing benna-web network
+  and write access to /opt/paint-room. Provision the directory once if necessary.
+- Run the PHP quality workflow on master after adding any missing settings.
+  Check both HTTPS hostnames for a valid certificate and a 401 without credentials.

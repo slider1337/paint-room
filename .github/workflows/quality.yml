@@ -43,7 +43,6 @@ jobs:
       cancel-in-progress: false
     env:
       PAINT_TAG: ${{ github.sha }}
-      PAINT_HOST: ${{ vars.PAINT_HOST || 'paint.benna.me' }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -52,7 +51,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ $PAINT_HOST =~ ^[a-zA-Z0-9.-]+$ ]]
           export PAINT_PASSWORD=$(openssl rand -hex 24)
           bash deploy/password.sh
           docker network create benna-web
@@ -60,4 +58,16 @@ jobs:
           docker compose up -d --build --wait --wait-timeout 90
           docker compose exec -T web nginx -t
           address=$(docker inspect -f '{{(index .NetworkSettings.Networks "benna-web").IPAddress}}' "$(docker compose ps -q web)")
-          python3 deploy/check.py "$address"
+          for host in paint-room.de www.paint-room.de; do
+            PAINT_HOST="$host" python3 deploy/check.py "$address"
+          done
+      - name: Deploy tested images to Paint Room
+        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        env:
+          DEPLOY_HOST: ${{ vars.DEPLOY_HOST || 'server-2026.benna.me' }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ vars.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          PAINT_PASSWORD: ${{ secrets.PAINT_PASSWORD }}
+        run: bash deploy/ship.sh
