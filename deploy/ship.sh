@@ -25,8 +25,7 @@ cp compose.yaml "$tmp/"
 printf 'PAINT_TAG=%s\n' "$PAINT_TAG" > "$tmp/.env"
 remote=(ssh -i "$tmp/key" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
     -o "UserKnownHostsFile=$tmp/hosts" -o ConnectTimeout=15 -p "$DEPLOY_PORT" "$DEPLOY_USER@$DEPLOY_HOST")
-root=$("${remote[@]}" 'if test -d /opt/paint-room || test -w /opt; then echo /opt/paint-room; else echo paint-room; fi')
-[[ $root == /opt/paint-room || $root == paint-room ]]
+root=/opt/paint-room
 dir="$root/releases/$release"
 "${remote[@]}" "set -e; umask 077; docker network inspect benna-web >/dev/null; mkdir -p '$root/releases'; mkdir '$dir'"
 docker save "paint-room-worker:$PAINT_TAG" "paint-room-web:$PAINT_TAG" | gzip -1 | "${remote[@]}" 'docker load'

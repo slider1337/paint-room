@@ -79,8 +79,7 @@ worker clears the in-memory canvas.
 After PHP, WebSocket and container checks pass, pushes to master and manual
 runs on master transfer the two tested images over SSH to the production
 Docker host. Pull requests run the checks without production credentials.
-Releases go under /opt/paint-room/releases if /opt/paint-room exists or the
-SSH user can create it. Otherwise they go under ~/paint-room/releases.
+Each release uses a private directory under /opt/paint-room/releases.
 The current symlink advances after Compose health checks pass. A health
 check failure attempts to restart the preceding release. Deployment resets
 the in-memory canvas. No other Compose projects are updated.
@@ -92,6 +91,6 @@ Configure GitHub Actions for this repository:
   DEPLOY_PORT to 22. Use the matching host key entry if overriding either.
 - Secret: DEPLOY_SSH_KEY (private SSH key).
 - The SSH account needs Docker Compose v2, access to the existing benna-web network
-  and write access to the release directory.
+  and write access to /opt/paint-room. Provision the directory once if necessary.
 - Run the PHP quality workflow on master after adding any missing settings.
   Check both HTTPS hostnames for a valid certificate and HTTP 200 without credentials.
