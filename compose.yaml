@@ -1,0 +1,45 @@
+name: paint-room
+services:
+  worker:
+    image: paint-room-worker:${PAINT_TAG:-local}
+    build:
+      context: .
+      target: worker
+    restart: unless-stopped
+    networks: [room]
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8080) ? 0 : 1);"]
+      interval: 10s
+      start_period: 5s
+      timeout: 3s
+      retries: 5
+
+  web:
+    image: paint-room-web:${PAINT_TAG:-local}
+    build:
+      context: .
+      target: web
+    depends_on:
+      worker:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      VIRTUAL_HOST: "paint-room.de,www.paint-room.de"
+      VIRTUAL_PORT: "80"
+      ACME_HOST: "paint-room.de,www.paint-room.de"
+    networks: [room, benna-web]
+    volumes:
+      - ./htpasswd:/etc/nginx/paint-users:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 10s
+      start_period: 5s
+      timeout: 3s
+      retries: 5
+
+networks:
+  room:
+    internal: true
+  benna-web:
+    external: true
+    name: benna-web

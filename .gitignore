@@ -1,5 +1,9 @@
-/vendor
-/composer.lock
+/vendor/
+/build/
+/.phpunit.cache/
 /.settings
 /.buildpath
 /.project
+/bin/workerman.*
+/htpasswd
+/.env
