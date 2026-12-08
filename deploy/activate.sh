@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root=/opt/paint-room
 cd "$1"
+release=$PWD
+root=$(cd ../.. && pwd)
 docker compose config -q
 start() {
     docker compose up -d --no-build --pull never --wait --wait-timeout 90
@@ -15,5 +16,5 @@ if ! start; then
     fi
     exit 1
 fi
-ln -sfnT "$1" "$root/current"
+ln -sfnT "$release" "$root/current"
 docker compose ps
