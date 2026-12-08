@@ -5,3 +5,5 @@
 /.buildpath
 /.project
 /bin/workerman.*
+/htpasswd
+/.env

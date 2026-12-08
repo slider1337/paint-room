@@ -1,5 +1,9 @@
 name: PHP quality
-on: [push, pull_request]
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 
@@ -29,3 +33,31 @@ jobs:
           php bin/start.php start -d
           trap 'php bin/start.php stop' EXIT
           node --test tests/socket.mjs
+
+  containers:
+    needs: quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: paint-room-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      PAINT_TAG: ${{ github.sha }}
+      PAINT_HOST: ${{ vars.PAINT_HOST || 'paint.benna.me' }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify isolated containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $PAINT_HOST =~ ^[a-zA-Z0-9.-]+$ ]]
+          export PAINT_PASSWORD=$(openssl rand -hex 24)
+          bash deploy/password.sh
+          docker network create benna-web
+          trap 'docker compose down; rm -f htpasswd' EXIT
+          docker compose up -d --build --wait --wait-timeout 90
+          docker compose exec -T web nginx -t
+          address=$(docker inspect -f '{{(index .NetworkSettings.Networks "benna-web").IPAddress}}' "$(docker compose ps -q web)")
+          python3 deploy/check.py "$address"
