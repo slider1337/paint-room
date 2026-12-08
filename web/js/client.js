@@ -12,6 +12,27 @@ const endpoint = location.protocol === 'https:'
 let socket;
 let previous;
 const picture = [];
+const redraw = document.querySelector('#redraw');
+let replayFrame = null;
+redraw.disabled = true;
+
+function appendStroke(stroke) {
+    picture.push(stroke);
+    redraw.disabled = false;
+    if (replayFrame === null) draw(stroke);
+}
+
+function stopReplay() {
+    if (replayFrame !== null) cancelAnimationFrame(replayFrame);
+    replayFrame = null;
+    redraw.textContent = 'Redraw';
+}
+
+function finishReplay() {
+    stopReplay();
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    picture.forEach(draw);
+}
 
 function draw({positionStart: start, positionEnd: end}) {
     ctx.beginPath();
@@ -24,6 +45,8 @@ function draw({positionStart: start, positionEnd: end}) {
 }
 
 function clear() {
+    stopReplay();
+    redraw.disabled = true;
     previous = null;
     picture.length = 0;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -52,8 +75,7 @@ function receive({path, data}) {
             document.getElementById('member-' + data.username)?.remove();
             break;
         case 'paint':
-            picture.push(data);
-            draw(data);
+            appendStroke(data);
             break;
         case 'paint/clear':
             clear();
@@ -76,6 +98,7 @@ form.onsubmit = event => {
     socket.onopen = login;
     socket.onmessage = event => receive(JSON.parse(event.data));
     socket.onclose = () => {
+        stopReplay();
         room.hidden = true;
         form.hidden = false;
         submit.disabled = false;
@@ -93,6 +116,7 @@ function point(event) {
 
 canvas.onpointerdown = event => {
     if (!event.isPrimary || event.button !== 0) return;
+    if (replayFrame !== null) finishReplay();
     canvas.setPointerCapture(event.pointerId);
     previous = point(event);
 };
@@ -105,14 +129,34 @@ canvas.onpointermove = event => {
     const stroke = {type: 'pencil', positionStart: previous, positionEnd: point(event)};
     socket.send(JSON.stringify({path: 'paint', data: stroke}));
     previous = stroke.positionEnd;
-    picture.push(stroke);
-    draw(stroke);
+    appendStroke(stroke);
 };
 
-document.querySelector('#redraw').onclick = () => {
+redraw.onclick = () => {
+    if (replayFrame !== null) {
+        finishReplay();
+        return;
+    }
+    previous = null;
+    const count = picture.length;
+    const duration = Math.min(8000, Math.max(800, count * 12));
+    let start;
+    let index = 0;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    picture.forEach(draw);
+    redraw.textContent = 'Skip replay';
+
+    function frame(now) {
+        start ??= now;
+        const progress = Math.min(1, (now - start) / duration);
+        // Keep the original duration even when other people draw during replay.
+        const end = progress === 1 ? picture.length : Math.floor(progress * count);
+        while (index < end) draw(picture[index++]);
+        if (progress === 1) stopReplay();
+        else replayFrame = requestAnimationFrame(frame);
+    }
+    replayFrame = requestAnimationFrame(frame);
 };
+
 document.querySelector('#clear').onclick = () => {
     if (confirm('Do you really want to delete the picture?') && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({path: 'paint/clear'}));
