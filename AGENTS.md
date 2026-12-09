@@ -11,6 +11,8 @@ Nutzer können sich per Social Login anmelden und mehrere öffentliche oder priv
 | Zeichner | Darf im jeweiligen Raum live mitzeichnen. |
 | Zuschauer | Darf das Bild und seine Änderungen live ansehen. Hat nur Leserechte. |
 
+- Es gibt mehrere Zeichenwerkzeuge. Der Raumadmin legt für seinen Raum fest, welche Werkzeuge freigegeben sind. Der Server prüft die Freigabe und das Zeichenrecht bei der Benutzung.
+- Beim ersten Beitritt erhält jede Person eine Zeichenfarbe, die aktuell niemand im Raum verwendet. Die Farbe bleibt für diese Person in diesem Raum auch beim erneuten Beitritt erhalten, bis sie sie selbst ändert.
 - Zwischenstände lassen sich speichern, im selben Raum wiederherstellen und als Ausgangsbild für einen neuen Raum verwenden. Der neue Raum entwickelt sich unabhängig vom Ursprungsraum.
 - Alle mit Lesezugriff können die aktuelle Leinwand jederzeit als Bild herunterladen oder teilen. Das Teilen eines Bildes gewährt keinen Zugang zum privaten Raum.
 
