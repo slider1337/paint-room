@@ -9,7 +9,7 @@ Menschen melden sich per Social Login an und können öffentliche oder private Z
 | Rolle | Rechte |
 | --- | --- |
 | Superadmin | Darf alle Aktionen in allen Räumen ausführen. |
-| Raumadmin | Wer einen Raum erstellt, wird dessen Besitzer und Raumadmin. Darf dort zeichnen, Werkzeuge freigeben, Personen einladen, den Raum sperren oder pausieren sowie Reset, Clear und Redraw auslösen. |
+| Raumadmin | Wer einen Raum erstellt, wird dessen Besitzer und Raumadmin. Darf dort zeichnen, Werkzeuge freigeben, Farbregeln festlegen, Personen einladen, den Raum sperren oder pausieren sowie Reset, Clear und Redraw auslösen. |
 | Zeichner | Darf im jeweiligen Raum mit den freigegebenen Werkzeugen zeichnen. |
 | Zuschauer | Hat Lesezugriff und kann das Zeichnen live verfolgen. |
 
@@ -18,7 +18,16 @@ Alle mit Lesezugriff können die aktuelle Leinwand jederzeit als Bild herunterla
 ## Zeichnen im Raum
 
 - **Werkzeuge.** Es gibt mehrere Zeichenwerkzeuge. Der Server prüft bei ihrer Verwendung sowohl das Zeichenrecht der Person als auch die Werkzeugfreigabe des Raums.
-- **Farbe.** Beim ersten Beitritt erhält jede Person eine im Raum aktuell unbenutzte Farbe. Sie bleibt auch bei erneutem Beitritt erhalten, bis die Person sie selbst ändert.
+
+### Farben
+
+Beim ersten Beitritt erhält jede Person eine Startfarbe. Ihre aktive Farbe bleibt beim erneuten Beitritt zum selben Raum erhalten. Der Raumadmin legt drei Regeln pro Raum fest:
+
+| Einstellung | Wirkung |
+| --- | --- |
+| Farbwechsel | Erlaubt oder sperrt den Wechsel der aktiven Zeichenfarbe. Bei einer festen Palette ist der Wechsel auf deren Farben beschränkt. |
+| Eindeutige Farben | Legt fest, ob eine Farbe im Raum nur einer Person zugeordnet sein darf. Das gilt bei der Erstzuweisung, für feste Paletten und bei späteren Farbwechseln. |
+| Feste Palette pro Zeichner | Legt fest, ob jeder Zeichner eine feste Palette erhält und wie viele Farben sie enthält. Die Zuordnung von Namen und Farbfeldern ist für alle im Raum sichtbar. |
 
 ## Leinwand und Zwischenstände
 
