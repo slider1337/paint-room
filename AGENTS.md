@@ -2,25 +2,38 @@
 
 ## Produktziel
 
-Nutzer können sich per Social Login anmelden und mehrere öffentliche oder private Zeichenräume anlegen. Jeder Raum hat eine eigene Leinwand. Wer beitritt, sieht das aktuelle Bild und alle weiteren Striche live. Die Raumrolle bestimmt, wer mitzeichnen darf.
+Menschen melden sich per Social Login an und können öffentliche oder private Zeichenräume anlegen. Jeder Raum hat eine eigene gemeinsame Leinwand. Wer beitritt, sieht das aktuelle Bild und kann alle weiteren Striche live verfolgen.
 
-| Rolle | Befugnisse |
+## Rollen und Rechte
+
+| Rolle | Rechte |
 | --- | --- |
 | Superadmin | Darf alle Aktionen in allen Räumen ausführen. |
-| Raumadmin | Wer einen Raum erstellt, wird automatisch dessen Besitzer und Raumadmin. Darf dort zeichnen, Personen einladen, den Raum sperren oder pausieren sowie Reset, Clear und Redraw für alle im Raum auslösen. |
-| Zeichner | Darf im jeweiligen Raum live mitzeichnen. |
-| Zuschauer | Darf das Bild und seine Änderungen live ansehen. Hat nur Leserechte. |
+| Raumadmin | Wer einen Raum erstellt, wird dessen Besitzer und Raumadmin. Darf dort zeichnen, Werkzeuge freigeben, Personen einladen, den Raum sperren oder pausieren sowie Reset, Clear und Redraw auslösen. |
+| Zeichner | Darf im jeweiligen Raum mit den freigegebenen Werkzeugen zeichnen. |
+| Zuschauer | Hat Lesezugriff und kann das Zeichnen live verfolgen. |
 
-- Es gibt mehrere Zeichenwerkzeuge. Der Raumadmin legt für seinen Raum fest, welche Werkzeuge freigegeben sind. Der Server prüft die Freigabe und das Zeichenrecht bei der Benutzung.
-- Beim ersten Beitritt erhält jede Person eine Zeichenfarbe, die aktuell niemand im Raum verwendet. Die Farbe bleibt für diese Person in diesem Raum auch beim erneuten Beitritt erhalten, bis sie sie selbst ändert.
-- Zwischenstände lassen sich speichern, im selben Raum wiederherstellen und als Ausgangsbild für einen neuen Raum verwenden. Der neue Raum entwickelt sich unabhängig vom Ursprungsraum.
-- Alle mit Lesezugriff können die aktuelle Leinwand jederzeit als Bild herunterladen oder teilen. Das Teilen eines Bildes gewährt keinen Zugang zum privaten Raum.
+Alle mit Lesezugriff können die aktuelle Leinwand jederzeit als Bild herunterladen oder teilen. Wer ein geteiltes Bild erhält, braucht für den Zutritt zu einem privaten Raum weiterhin eine eigene Berechtigung.
+
+## Zeichnen im Raum
+
+- **Werkzeuge.** Es gibt mehrere Zeichenwerkzeuge. Der Server prüft bei ihrer Verwendung sowohl das Zeichenrecht der Person als auch die Werkzeugfreigabe des Raums.
+- **Farbe.** Beim ersten Beitritt erhält jede Person eine im Raum aktuell unbenutzte Farbe. Sie bleibt auch bei erneutem Beitritt erhalten, bis die Person sie selbst ändert.
+
+## Leinwand und Zwischenstände
+
+Der aktuelle Bildstand lässt sich als Zwischenstand speichern. Aus einem gespeicherten Zwischenstand kann ein neuer Raum mit einer unabhängigen Leinwand entstehen.
+
+| Adminaktion | Wirkung für alle im betroffenen Raum |
+| --- | --- |
+| Reset | Stellt einen ausgewählten gespeicherten Zwischenstand auf der aktuellen Leinwand wieder her. |
+| Clear | Löscht das aktuelle Bild. Die Leinwand ist danach leer. Gespeicherte Zwischenstände bleiben erhalten. |
+| Redraw | Spielt die Zeichnung für alle im Raum erneut ab. Während der Wiedergabe eintreffende Striche bleiben erhalten. |
 
 ## Entwicklung
 
-- Arbeite für jede Änderung auf einem eigenen Branch und bringe sie per Pull Request nach `master`.
-- Die CI prüft Pull Requests und Pushes auf `master`. Tests und PHPStan auf Level 10 müssen bestehen. Unit-Tests müssen mindestens 90 % der ausführbaren Zeilen des PHP-Produktivcodes abdecken.
-- Verwende Composer für PHP-Pakete und Autoloading.
-- Betreibe den Dienst mit genau einem Worker, solange Raumzustände nur im Prozessspeicher liegen.
-- Prüfe raumweiten Redraw mit zwei Teilnehmern im selben Raum und einem in einem anderen Raum. Die Wiedergabe muss im Zielraum bei beiden ankommen, neue Striche erhalten und den anderen Raum unbeeinflusst lassen.
-- Begründe Änderungen an dieser Datei kurz im Chat.
+- **Workflow.** Jede Änderung erfolgt auf einem eigenen Branch und gelangt per Pull Request nach `master`. Begründe Änderungen an dieser Datei kurz im Chat.
+- **Qualität.** Die CI prüft Pull Requests und Pushes auf `master`. Tests und PHPStan auf Level 10 müssen bestehen. Unit-Tests müssen mindestens 90 % der ausführbaren Zeilen des PHP-Produktivcodes abdecken.
+- **PHP.** Verwende Composer für Pakete und Autoloading.
+- **Betrieb.** Betreibe den Dienst mit genau einem Worker, solange Raumzustände nur im Prozessspeicher liegen.
+- **Redraw-Test.** Prüfe mit zwei Teilnehmern im Zielraum und einem in einem anderen Raum, dass beide im Zielraum die Wiedergabe samt neuen Strichen sehen und der andere Raum unbeeinflusst bleibt.
