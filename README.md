@@ -78,3 +78,7 @@ Configure GitHub Actions for this repository:
   and write access to /opt/paint-room. Provision the directory once if necessary.
 - Run the PHP quality workflow on master after adding any missing settings.
   Check both HTTPS hostnames for a valid certificate and HTTP 200 without credentials.
+
+## Redesign
+
+[Konzept und Projektentscheidungen](docs/redesign/SPEC.md) für Zeichenraum, Raumverwaltung und PWA.

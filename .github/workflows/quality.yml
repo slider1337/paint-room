@@ -29,6 +29,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - name: Check desktop and mobile controls in Chrome
+        run: |
+          python3 -m venv "$RUNNER_TEMP/paint-ui"
+          "$RUNNER_TEMP/paint-ui/bin/pip" install 'playwright==1.56.0'
+          "$RUNNER_TEMP/paint-ui/bin/python" tests/controls.py
       - run: |
           export PAINT_DB="$RUNNER_TEMP/socket-test.sqlite"
           php bin/auth.php start -d

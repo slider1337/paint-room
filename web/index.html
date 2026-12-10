@@ -1,56 +1,79 @@
 <!doctype html>
-<html lang="en">
+<html lang="de">
 <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#FBF8F1">
     <title>Paint Room</title>
-    <link rel="icon" href="favicon.ico">
-    <link rel="stylesheet" href="css/paint-room.css">
-    <script type="module" src="js/client.js"></script>
+    <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/design/tokens.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <link rel="stylesheet" href="/css/paint-room.css">
+    <script type="module" src="/js/client.js"></script>
 </head>
 <body>
-    <header><img src="img/paint-room.png" alt="" width="40" height="40"> Paint Room</header>
-    <form id="paint-room-login">
-        <h1>Join the room</h1>
-        <button disabled>Join room</button>
-        <nav id="providers" aria-label="Sign in" hidden></nav>
+    <header class="site-bar"><a href="/" aria-label="Paint Room"><img src="/brand/wordmark.svg" alt="Paint Room"></a></header>
+    <form id="paint-room-login" class="card">
+        <img class="login-brand" src="/brand/wordmark.svg" alt="Paint Room">
+        <h1>Anmelden</h1>
+        <button class="primary" disabled>Raum betreten</button>
+        <nav id="providers" aria-label="Anmelden" hidden></nav>
         <output role="alert"></output>
     </form>
     <main id="paint-room" hidden>
         <section>
-            <nav aria-label="Rooms">
-                <label>Room <select id="rooms"></select></label>
-                <details><summary>Create a room</summary>
-                    <label>Name <input id="title" maxlength="80"></label>
-                    <label><input id="public" type="checkbox"> Public room</label>
-                    <button id="create">Create room</button>
-                </details>
+            <nav class="room-controls" aria-label="Räume">
+                <label>Raum <select id="rooms"></select></label>
+                <button class="primary" popovertarget="create-panel">Neuer Raum</button>
+                <section id="create-panel" class="popover" popover aria-labelledby="create-heading">
+                    <h2 id="create-heading">Neuer Raum</h2>
+                    <label>Name des neuen Raums <input id="title" maxlength="80"></label>
+                    <fieldset><legend>Sichtbarkeit</legend>
+                        <label class="radio-card"><input type="radio" name="visibility" checked> Privat</label>
+                        <label class="radio-card"><input id="public" type="radio" name="visibility"> Öffentlich</label>
+                    </fieldset>
+                    <button class="primary" id="create">Raum anlegen</button>
+                </section>
+                <button id="logout">Abmelden</button>
             </nav>
-            <output id="feedback" aria-live="polite"></output>
-            <canvas id="paint-canvas" width="800" height="500" aria-label="Shared drawing canvas"></canvas>
+            <output id="feedback" class="toast" role="status"></output>
+            <canvas id="paint-canvas" width="800" height="500" aria-label="Leinwand – hier zeichnen"></canvas>
             <div class="controls">
-                <label>Tool <select id="tool"></select></label>
-                <label>Color <input type="color" id="color"></label>
-                <select aria-label="My palette" id="palette" hidden></select>
-                <button id="redraw">Redraw</button>
-                <button id="clear">Clear</button>
-                <button id="logout">Sign out</button>
+                <label>Werkzeuge <select id="tool"></select></label>
+                <label id="free-color">Farbe <input type="color" id="color"></label>
+                <fieldset id="palette" hidden><legend>Deine Farben</legend><div class="swatches" role="radiogroup" aria-label="Deine Farben"></div></fieldset>
+                <button id="redraw" disabled>Erneut abspielen</button>
+                <button id="clear" class="danger-outline" hidden>Leinwand leeren …</button>
             </div>
-            <details id="settings" hidden><summary>Room administration</summary>
-                <label>Invite as <select id="invite-role"><option value="viewer">Viewer</option><option value="artist">Artist</option></select></label>
-                <button id="invite">Create single-use invitation</button>
-                <input id="link" aria-label="Invitation link" readonly hidden>
-                <fieldset><legend>Drawing rules</legend>
-                    <label><input type="checkbox" id="pencil"> Pencil</label>
-                    <label><input type="checkbox" id="brush"> Brush</label>
-                    <label><input type="checkbox" id="change"> Allow color changes</label>
-                    <label><input type="checkbox" id="exclusive"> Exclusive colors</label>
-                    <label>Colors per palette (0 for free choice) <input type="number" id="size" min="0" max="16" value="0"></label>
-                    <button id="save">Save rules</button>
+            <details id="settings" class="card" hidden><summary>Raumverwaltung</summary>
+                <fieldset><legend>Einladen</legend>
+                    <div class="segments">
+                        <label><input type="radio" name="invite-role" value="viewer" checked>Zum Zuschauen</label>
+                        <label><input type="radio" name="invite-role" value="artist">Zum Mitzeichnen</label>
+                    </div>
+                    <button id="invite">Einmal-Link erstellen</button>
+                    <input id="link" aria-label="Einladungslink" readonly hidden>
+                </fieldset>
+                <fieldset><legend>Werkzeuge und Farbregeln</legend>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="pencil"> Stift</label>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="brush"> Pinsel</label>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="change"> Farbwechsel erlauben</label>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="exclusive"> Farben je Person eindeutig</label>
+                    <label>Farben pro Person (0 für freie Wahl) <input type="number" id="size" min="0" max="16" value="0"></label>
+                    <button class="primary" id="save">Einstellungen speichern</button>
                 </fieldset>
             </details>
         </section>
-        <aside><h2>Users</h2><ul id="paint-member-list"></ul><section id="assigned" hidden><h2>Assigned colors</h2><div></div></section></aside>
+        <aside class="card"><h2>Im Raum</h2><ul id="paint-member-list"></ul><section id="assigned" hidden><h2>Farbverteilung</h2><div></div></section></aside>
     </main>
+    <dialog id="clear-dialog" class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="clear-title" aria-describedby="clear-description">
+        <form method="dialog">
+            <div class="dialog-heading"><h2 id="clear-title">Leinwand leeren?</h2>
+                <button class="icon-button" value="cancel" aria-label="Dialog schließen"><img src="/design/icons/schliessen.svg" alt=""></button>
+            </div>
+            <p id="clear-description">Die aktuelle Zeichnung wird für alle im Raum gelöscht.</p>
+            <div class="dialog-actions"><button value="cancel" autofocus>Abbrechen</button><button class="danger" value="clear">Leinwand leeren</button></div>
+        </form>
+    </dialog>
 </body>
 </html>

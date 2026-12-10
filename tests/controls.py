@@ -1,0 +1,94 @@
+"""Exercise the room controls with isolated session and WebSocket fixtures."""
+import json
+import shutil
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def room_connection(socket, messages):
+    def send(path, data):
+        socket.send(json.dumps({"path": path, "data": data}))
+
+    def receive(raw):
+        event = json.loads(raw)
+        messages.append(event)
+        if event["path"] == "user/login":
+            send("user/login", {})
+            send("user/add", {"account": 1, "username": "Mia", "isMe": True})
+        elif event["path"] == "room/state":
+            send("room/state", {
+                "role": "admin",
+                "rules": {"pencil": True, "brush": True, "change": True, "exclusive": True, "size": 2},
+                "palettes": [{"account": 1, "name": "Mia", "color": "#2e9e4f",
+                              "palette": json.dumps(["#2e9e4f", "#f2c230"])}],
+            })
+        elif event["path"] == "room/list":
+            send("room/list", {"rooms": [{"title": "Testraum", "id": "main"}]})
+
+    socket.on_message(receive)
+
+
+def check_controls(browser, url, width):
+    page = browser.new_page(viewport={"width": width, "height": 844})
+    errors = []
+    messages = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route("**/auth/session", lambda route: route.fulfill(content_type="application/json", body="null"))
+    page.route("**/auth/providers", lambda route: route.fulfill(json=["google", "facebook", "github"]))
+    page.goto(url)
+    expect(page.get_by_role("link", name="Weiter mit Google")).to_have_attribute("href", "/auth/login/google")
+    assert page.evaluate("""async () => {
+        await document.fonts.ready;
+        return [...document.fonts].every(font => font.status === 'loaded');
+    }""")
+
+    page.unroute("**/auth/session")
+    page.route("**/auth/session", lambda route: route.fulfill(json={"id": 1, "name": "Mia"}))
+    page.route_web_socket("**/socket", lambda socket: room_connection(socket, messages))
+    page.reload()
+    page.get_by_role("button", name="Neuer Raum").click()
+    page.get_by_role("radio", name="Öffentlich").check()
+    page.keyboard.press("Escape")
+    expect(page.locator("#create-panel")).to_be_hidden()
+    page.locator(".swatch-choice").filter(has_text="Sonnengelb").click()
+    clear = page.locator("#clear")
+    clear.click()
+    dialog = page.get_by_role("alertdialog")
+    expect(dialog).to_be_visible()
+    if width == 390:
+        assert abs(dialog.bounding_box()["width"] - width) < 1
+    page.keyboard.press("Escape")
+    expect(clear).to_be_focused()
+    assert {"path": "room/color", "data": {"color": "#f2c230"}} in messages
+    assert all(message["path"] != "paint/clear" for message in messages)
+
+    clear.click()
+    dialog.get_by_role("button", name="Leinwand leeren", exact=True).click()
+    expect(dialog).to_be_hidden()
+    # The close event runs after the browser has removed the dialog.
+    for _ in range(50):
+        if any(message["path"] == "paint/clear" for message in messages):
+            break
+        page.wait_for_timeout(20)
+    assert sum(message["path"] == "paint/clear" for message in messages) == 1
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors, errors
+    page.close()
+
+
+if __name__ == "__main__":
+    web = Path(__file__).resolve().parents[1] / "web"
+    with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=web)) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with sync_playwright() as playwright:
+            executable = shutil.which("google-chrome") or shutil.which("chromium")
+            browser = playwright.chromium.launch(executable_path=executable)
+            for width in (390, 1280):
+                check_controls(browser, f"http://127.0.0.1:{server.server_port}", width)
+                print(f"{width} px OK")
+            browser.close()
+        server.shutdown()

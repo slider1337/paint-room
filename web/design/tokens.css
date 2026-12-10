@@ -1,0 +1,113 @@
+/* Paint Room – Design-Tokens
+   Quelle: Prototyp „Paint Room – Prototyp“. Werte 1:1 aus den Screens übernommen.
+   Schriften (Google Fonts, selbst hosten empfohlen):
+   - Instrument Sans 400/500/600 – gesamte Oberfläche
+   - Bricolage Grotesque 700 (opsz 12..96) – Wortmarke, Seitentitel, Dialogtitel, Abschnittstitel der Raumübersicht
+*/
+:root {
+  /* Flächen */
+  --pr-table: #EFE8DA;          /* Zeichentisch hinter der Leinwand, Login-Hintergrund */
+  --pr-page: #F6F1E7;           /* Hintergrund der Verwaltungs- und Übersichtsseiten, Strichprobe */
+  --pr-surface: #FFFDF8;        /* Karten, Popover, Dialoge, Leinwand-Papier */
+  --pr-bar: #FBF8F1;            /* Kopfleisten, Mobile-Dock, Eingabefelder (readonly) */
+  --pr-sunken: #F1EADC;         /* Segment-Control-Hintergrund, Rollen-Chips, Sekundär-Buttons */
+  --pr-sunken-2: #F4EEE2;       /* Avatar-Grund, Info-Kasten Farbregeln */
+
+  /* Linien */
+  --pr-border: #E2D9C8;
+  --pr-border-strong: #D8CEBB;  /* Eingabefelder, sekundäre Buttons mit Rahmen */
+  --pr-divider: #EDE5D6;
+
+  /* Tinte (Text, Icons) */
+  --pr-ink: #1E1B18;
+  --pr-ink-2: #4F483F;          /* Sekundärtext */
+  --pr-ink-3: #6B6358;          /* Labels, Metadaten (min. 4.5:1 auf --pr-surface) */
+  --pr-ink-disabled: #9A9184;
+  --pr-control-border: #8C8376; /* Radio/Checkbox ungewählt */
+  --pr-switch-off: #CFC6B6;
+  --pr-presence-off: #B3AA9C;   /* Status-Punkt „inaktiv“ */
+  --pr-presence-on: #2E9E4F;
+
+  /* Primär: Ultramarin – nur für primäre Aktionen, Auswahl, Fokus */
+  --pr-primary: #2B3FD6;
+  --pr-primary-hover: #1F2FA8;
+  --pr-primary-soft: #E7EAFB;   /* aktives Werkzeug, gewählte Strichstärke */
+  --pr-primary-soft-2: #F1F3FD; /* gewählte Radio-Karte */
+  --pr-primary-ring: #DCE1FA;   /* Auswahl-Halo bei Listeneinträgen */
+  --pr-on-primary: #FFFFFF;
+
+  /* Status */
+  --pr-success: #1F7A3D;        /* „Kopiert“, Passwort erfüllt */
+  --pr-live: #D7362B;           /* Live-Punkt */
+  --pr-live-text: #B0261C;
+  --pr-live-bg: #FBE7E3;
+  --pr-danger: #B42318;         /* Leinwand leeren, Fehlermeldungen */
+  --pr-danger-bg: #FFF8F6;
+  --pr-danger-border: #EBC9C3;
+  --pr-toast-bg: #1E1B18;
+  --pr-toast-text: #FBF8F1;
+  --pr-toast-button: #3A352F;
+  --pr-scrim: rgba(30, 27, 24, .32);
+
+  /* Zeichenpalette (12 Farben, Reihenfolge = Zuteilungsreihenfolge) */
+  --pr-c-grasgruen: #2E9E4F;
+  --pr-c-himmelblau: #3C8DDE;
+  --pr-c-sonnengelb: #F2C230;
+  --pr-c-drachenrot: #D7362B;
+  --pr-c-koralle: #F06A3B;
+  --pr-c-pink: #E25C9A;
+  --pr-c-ocker: #C98A1B;
+  --pr-c-nussbraun: #7A4E2D;
+  --pr-c-tinte: #2A2622;
+  --pr-c-violett: #7A3FB8;
+  --pr-c-petrol: #138A7E;
+  --pr-c-schiefer: #5B6B7A;
+
+  /* Schrift */
+  --pr-font-ui: 'Instrument Sans', system-ui, sans-serif;
+  --pr-font-display: 'Bricolage Grotesque', 'Instrument Sans', system-ui, sans-serif;
+  --pr-text-11: 11px;  /* Rollen-Chip, Größenlabels */
+  --pr-text-12: 12px;  /* Labels, Metadaten, Fähnchen */
+  --pr-text-13: 13px;  /* Hilfetexte, Menü */
+  --pr-text-14: 14px;  /* Basis */
+  --pr-text-15: 15px;  /* Raumname in der Kopfleiste, Kartentitel */
+  --pr-text-16: 16px;  /* Mobile-Titel */
+  --pr-text-17: 17px;  /* Abschnittstitel Verwaltung */
+  --pr-text-20: 20px;  /* Wortmarke Kopfleiste, Login-Titel */
+  --pr-text-22: 22px;  /* Dialogtitel, Abschnittstitel Raumübersicht (Display) */
+  --pr-text-28: 28px;  /* Seitentitel Verwaltung (Display) */
+  --pr-text-32: 32px;  /* Wortmarke Login (Display) */
+  --pr-leading: 1.45;
+
+  /* Abstände (4er-Raster) */
+  --pr-space-1: 4px; --pr-space-2: 8px; --pr-space-3: 12px; --pr-space-4: 16px;
+  --pr-space-5: 20px; --pr-space-6: 24px; --pr-space-7: 28px; --pr-space-8: 32px; --pr-space-10: 40px;
+
+  /* Radien */
+  --pr-radius-paper: 6px;
+  --pr-radius-s: 8px;
+  --pr-radius-m: 10px;   /* Buttons, Inputs, Werkzeug-Buttons */
+  --pr-radius-l: 12px;   /* Radio-Karten, Menüs */
+  --pr-radius-xl: 14px;  /* Popover, Werkzeugleiste, Karten */
+  --pr-radius-2xl: 16px; /* Dialoge, Abschnitte */
+  --pr-radius-sheet: 20px; /* Bottom-Sheet oben */
+  --pr-radius-pill: 999px;
+
+  /* Schatten */
+  --pr-shadow-paper: 0 1px 2px rgba(60,40,10,.10), 0 14px 36px rgba(60,40,10,.12);
+  --pr-shadow-toolbar: 0 6px 18px rgba(60,40,10,.10);
+  --pr-shadow-popover: 0 10px 28px rgba(60,40,10,.14);
+  --pr-shadow-dialog: 0 24px 60px rgba(30,27,24,.30);
+  --pr-shadow-sheet: 0 -10px 30px rgba(60,40,10,.16);
+  --pr-shadow-hover: 0 10px 26px rgba(60,40,10,.14);
+
+  /* Maße */
+  --pr-header-h: 60px;          /* Desktop-Kopfleiste Zeichenraum */
+  --pr-tool-size: 44px;         /* Werkzeug-Buttons, Mindest-Trefferfläche */
+  --pr-mobile-dock-h: 92px;
+  --pr-mobile-color-btn: 64px;
+  --pr-canvas-ratio: 16 / 10;   /* Logisches Koordinatensystem 1600 × 1000 */
+  --pr-focus: 2px solid var(--pr-primary);
+}
+
+:focus-visible { outline: var(--pr-focus); outline-offset: 2px; }
