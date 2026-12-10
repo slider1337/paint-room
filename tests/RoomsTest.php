@@ -60,7 +60,10 @@ final class RoomsTest extends TestCase
             $palette = json_decode($row['palette'],true);
             self::assertIsArray($palette);
             self::assertCount(3,$palette);
-            array_push($all,...$palette);
+            foreach ($palette as $entry) {
+                self::assertIsString($entry);
+                $all[] = $entry;
+            }
         }
         self::assertCount(9,array_unique($all));
         $this->rooms->join($id,self::OWNER);
@@ -104,7 +107,7 @@ final class RoomsTest extends TestCase
         $frames = [];
         $send($room,'paint',$brush);
         self::assertCount(2,$frames);
-        self::assertSame($frames[0],$frames[1]);
+        self::assertSame(reset($frames),end($frames));
         $send($room,'paint/clear',null,true);
         self::assertCount(1,iterator_to_array($this->db->picture($id)));
         self::assertSame([],iterator_to_array($this->db->picture('main')));

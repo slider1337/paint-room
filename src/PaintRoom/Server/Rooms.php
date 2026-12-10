@@ -23,9 +23,11 @@ final readonly class Rooms
      */
     public function visible(array $actor): array
     {
-        return $this->db->query('SELECT r.id,r.title,r.public FROM rooms r WHERE r.public=1 OR r.owner=?
+        /** @var list<array<string,mixed>> $rows */
+        $rows = $this->db->query('SELECT r.id,r.title,r.public FROM rooms r WHERE r.public=1 OR r.owner=?
             OR CAST(? AS INTEGER)=1 OR EXISTS(SELECT 1 FROM artists a WHERE a.room=r.id AND a.account=? AND a.role<>\'observer\') ORDER BY r.title,r.id',
             [$actor['id'], (int)$actor['superadmin'], $actor['id']])->fetchAll(\PDO::FETCH_ASSOC);
+        return $rows;
     }
 
     /** @param Actor $actor */
@@ -201,6 +203,8 @@ final readonly class Rooms
     /** @return list<array<string,mixed>> */
     public function palettes(string $room): array
     {
-        return $this->db->query('SELECT account,name,color,palette FROM artists JOIN accounts ON accounts.id=account WHERE room=? ORDER BY name',[$room])->fetchAll(\PDO::FETCH_ASSOC);
+        /** @var list<array<string,mixed>> $rows */
+        $rows = $this->db->query('SELECT account,name,color,palette FROM artists JOIN accounts ON accounts.id=account WHERE room=? ORDER BY name',[$room])->fetchAll(\PDO::FETCH_ASSOC);
+        return $rows;
     }
 }
