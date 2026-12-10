@@ -1,23 +1,35 @@
 # Paint Room
 
-Draw together on a shared browser canvas. The PHP 8.5 WebSocket worker handles one stable room (`main`). A second HTTP process handles GitHub OAuth. Both use the same SQLite database. The site and login page are public.
+Draw together on a shared browser canvas. The PHP 8.5 WebSocket worker serves independent public and private rooms. A second HTTP process handles Google, Facebook and GitHub sign-in. Both use the same SQLite database. The site and login page are public.
 
-Google and Facebook sign-in are planned. The setup below configures the currently implemented GitHub login.
+The sign-in page shows each provider that has both credentials configured. A returning user keeps their local account, rooms and colors when their display name changes. Each provider has its own identity namespace.
 
 ## Setup
 
-Register a GitHub OAuth App with homepage `https://paint-room.de` and callback `https://paint-room.de/auth/callback`. For a local instance, use an HTTPS reverse proxy and register its origin and callback separately. Forward `/auth/` to the HTTP service on 8081, and WebSocket upgrades on `/rooms/main/socket`, `/paintroom` and `/wss2/paintroom` to the worker on 8080. Keep both backend ports private.
+Register the providers you want to enable. Use these exact redirect URIs for production.
+
+| Provider | Application setup | Redirect URI |
+| --- | --- | --- |
+| Google | In Google Auth Platform, configure Branding and Audience, then create a Web application OAuth client. Add test users during testing and publish for public sign-in. | `https://paint-room.de/auth/callback/google` |
+| Facebook | In Meta for Developers, add Facebook Login for the web, enable the web OAuth login flow, and enter the URI under Valid OAuth Redirect URIs. Complete the app dashboard's publication requirements for public sign-in. | `https://paint-room.de/auth/callback/facebook` |
+| GitHub | Register an OAuth App with homepage `https://paint-room.de`. | `https://paint-room.de/auth/callback` |
+
+For a local instance, use an HTTPS reverse proxy and register its origin and callback separately. Forward `/auth/` to the HTTP service on 8081, and WebSocket upgrades on `/rooms/<id>/socket`, `/paintroom` and `/wss2/paintroom` to the worker on 8080. Keep both backend ports private.
 
 Configure these variables in the local Compose `.env` or, for automatic deployments, in `/opt/paint-room/auth.env` on the server (readable only by the deployment user):
 
 ```dotenv
 PAINT_ORIGIN=https://paint-room.de
+PAINT_GOOGLE_CLIENT_ID=
+PAINT_GOOGLE_CLIENT_SECRET=
+PAINT_FACEBOOK_APP_ID=
+PAINT_FACEBOOK_APP_SECRET=
 PAINT_CLIENT_ID=
 PAINT_CLIENT_SECRET=
 PAINT_ADMIN_GITHUB_ID=
 ```
 
-Set the client ID and secret from the OAuth App. Set the optional admin value to the intended person's **numeric GitHub user ID**. An empty value gives no account superadmin status. The account ID survives GitHub username changes. Each browser has a separate session valid for one day. Sign out revokes that session on HTTP and on subsequent WebSocket actions. Login from www redirects to the configured origin.
+The unprefixed provider settings `PAINT_CLIENT_ID` and `PAINT_CLIENT_SECRET` belong to GitHub. Recreate the auth container or deploy after changing the environment. Set the optional admin value to the intended person's **numeric GitHub user ID**. An empty value gives no account superadmin status. The account ID survives GitHub username changes. Each browser has a separate session valid for one day. Sign out revokes that session on HTTP and on subsequent WebSocket actions. Login from www redirects to the configured origin.
 
 Use Docker Compose with the existing `benna-web` reverse-proxy network:
 
@@ -26,6 +38,12 @@ bash deploy/start.sh
 ```
 
 The room worker commits each stroke before sending it to all clients. Joining reloads the committed picture, followed by live updates. Clear removes the current room's strokes. The named volume `paint-room_canvas` holds the drawing, local accounts and sessions across deployments. Removing the volume removes this data. The first upgrade from the in-memory version starts with an empty canvas.
+
+## Rooms and drawing
+
+After signing in, use the room selector to switch rooms or create one. New public rooms admit signed-in viewers. A private room requires an invitation. The creator and the configured superadmin can create single-use viewer or artist links. An artist invitation also promotes an existing viewer. The original main room keeps drawing access for signed-in accounts.
+
+Room administration controls pencil (5 px), brush (14 px), color changes, exclusive colors and fixed palette size (1–16, or 0 for free choice). Changing palette rules keeps active colors where possible, resolving existing duplicates in account order. Previously saved strokes keep their original appearance.
 
 ## Checks
 
@@ -39,7 +57,7 @@ composer analyse
 XDEBUG_MODE=coverage composer coverage
 ```
 
-The quality workflow also runs the real HTTP and WebSocket processes against a temporary SQLite database, followed by the Docker proxy checks. The integration test provisions test accounts directly in its isolated database. For an end-to-end provider check, sign in with two different GitHub accounts in separate browser profiles, draw, restart the worker and rejoin. After signing out of one profile, another tab of that profile should be unable to clear the picture.
+The quality workflow also runs the real HTTP and WebSocket processes against a temporary SQLite database, followed by the Docker proxy checks. The integration test provisions test accounts directly in its isolated database. For an end-to-end provider check, sign in once with Google and once with Facebook in separate browser profiles, draw, restart the worker and rejoin. After signing out of one profile, another tab of that profile should be unable to clear the picture.
 
 ## Automatic deployment
 

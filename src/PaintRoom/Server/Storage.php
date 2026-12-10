@@ -21,9 +21,52 @@ final readonly class Storage
         CREATE TABLE IF NOT EXISTS accounts (
             id INTEGER PRIMARY KEY, github_id INTEGER NOT NULL UNIQUE, name TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, owner INTEGER NOT NULL, public INTEGER NOT NULL, settings TEXT NOT NULL DEFAULT \'{}\');
+        INSERT OR IGNORE INTO rooms(id,title,owner,public) VALUES (\'main\',\'Main\',0,1);
+        CREATE TABLE IF NOT EXISTS artists (room TEXT NOT NULL, account INTEGER NOT NULL, role TEXT NOT NULL, color TEXT NOT NULL, palette TEXT NOT NULL, PRIMARY KEY(room,account));
+        CREATE TABLE IF NOT EXISTS invitations (digest TEXT PRIMARY KEY, room TEXT NOT NULL, role TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sessions (
             digest TEXT PRIMARY KEY, account INTEGER NOT NULL, expires INTEGER NOT NULL
         )');
+        $this->write(function (): void {
+            if ($this->query("SELECT 1 FROM pragma_table_info('accounts') WHERE name='social_provider'")->fetchColumn() !== false) {
+                return;
+            }
+            $this->db->exec("CREATE TABLE provider_accounts (
+                id INTEGER PRIMARY KEY, github_id INTEGER UNIQUE, name TEXT NOT NULL,
+                social_provider TEXT, social_subject TEXT, UNIQUE(social_provider, social_subject),
+                CHECK ((github_id IS NOT NULL AND social_provider IS NULL AND social_subject IS NULL) OR
+                       (github_id IS NULL AND social_provider IS NOT NULL AND social_subject IS NOT NULL))
+            );
+            INSERT INTO provider_accounts(id, github_id, name) SELECT id, github_id, name FROM accounts;
+            DROP TABLE accounts;
+            ALTER TABLE provider_accounts RENAME TO accounts");
+        });
+    }
+
+    /** @param list<int|string> $params */
+    public function query(string $sql, array $params = []): \PDOStatement
+    {
+        $statement = $this->db->prepare($sql);
+        $statement->execute($params);
+        return $statement;
+    }
+
+    /** @template T
+     * @param \Closure(): T $action
+     * @return T
+     */
+    public function write(\Closure $action): mixed
+    {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $result = $action();
+            $this->db->exec('COMMIT');
+            return $result;
+        } catch (\Throwable $error) {
+            $this->db->exec('ROLLBACK');
+            throw $error;
+        }
     }
 
     public function append(string $room, string $frame): void
@@ -48,13 +91,31 @@ final readonly class Storage
 
     public function signIn(int $githubId, string $name): string
     {
-        $this->db->prepare('INSERT INTO accounts(github_id,name) VALUES (?,?)
-            ON CONFLICT(github_id) DO UPDATE SET name=excluded.name')->execute([$githubId, $name]);
-        $token = bin2hex(random_bytes(32));
-        $this->db->prepare('DELETE FROM sessions WHERE expires<=?')->execute([time()]);
-        $this->db->prepare('INSERT INTO sessions SELECT ?, id, ? FROM accounts WHERE github_id=?')
-            ->execute([hash('sha256', $token), time() + 86400, $githubId]);
-        return $token;
+        return $this->signInWithProvider('github', (string) $githubId, $name);
+    }
+
+    public function signInWithProvider(string $provider, string $subject, string $name): string
+    {
+        return $this->write(function () use ($provider, $subject, $name): string {
+            if ($provider === 'github') {
+                $account = $this->query('INSERT INTO accounts(github_id, name) VALUES (?, ?)
+                    ON CONFLICT(github_id) DO UPDATE SET name=excluded.name RETURNING id', [$subject, $name]);
+            } else {
+                $account = $this->query('INSERT INTO accounts(social_provider, social_subject, name) VALUES (?, ?, ?)
+                    ON CONFLICT(social_provider, social_subject) DO UPDATE SET name=excluded.name RETURNING id',
+                    [$provider, $subject, $name]);
+            }
+            $id = $account->fetchColumn();
+            $account->closeCursor();
+            if (!is_int($id)) {
+                throw new \RuntimeException('Unable to resolve local account.');
+            }
+            $token = bin2hex(random_bytes(32));
+            $this->query('DELETE FROM sessions WHERE expires<=?', [time()]);
+            $this->query('INSERT INTO sessions(digest, expires, account) VALUES (?, ?, ?)',
+                [hash('sha256', $token), time() + 86400, $id]);
+            return $token;
+        });
     }
 
     /** @return array{id: int, name: string, superadmin: bool}|null */
@@ -64,10 +125,10 @@ final readonly class Storage
             JOIN accounts a ON a.id=s.account WHERE s.digest=? AND s.expires>?');
         $query->execute([hash('sha256', $token), time()]);
         $row = $query->fetch(PDO::FETCH_ASSOC);
-        if (!is_array($row) || !is_int($row['id']) || !is_string($row['name']) || !is_int($row['github_id'])) {
+        if (!is_array($row) || !is_int($row['id']) || !is_string($row['name'])) {
             return null;
         }
-        return ['id' => $row['id'], 'name' => $row['name'], 'superadmin' => (string) $row['github_id'] === $adminId];
+        return ['id' => $row['id'], 'name' => $row['name'], 'superadmin' => is_int($row['github_id']) && (string) $row['github_id'] === $adminId];
     }
 
     public function logout(string $token): void

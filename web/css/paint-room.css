@@ -17,3 +17,11 @@ canvas { display: block; width: 100%; background: white; touch-action: none; cur
 #clear { background: white; color: #a12121; }
 ul { padding: 0; list-style: none; overflow-wrap: anywhere; }
 @media (max-width: 720px) { main:not([hidden]) { grid-template-columns: 1fr; } }
+
+.controls, nav, fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+nav, details, fieldset { margin-block: 1rem; }
+summary { cursor: pointer; }
+select { font: inherit; max-width: 100%; }
+input[type=checkbox], input[type=color] { display: inline-block; width: auto; margin: 0; padding: 0; }
+input[type=color] { width: 2rem; height: 1.65rem; vertical-align: middle; }
+[hidden] { display: none !important; }

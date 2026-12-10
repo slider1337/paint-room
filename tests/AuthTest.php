@@ -53,4 +53,58 @@ final class AuthTest extends TestCase
         self::assertSame(204, $auth->handle($this->request('/auth/logout', $session, 'POST'))->getStatusCode());
         self::assertSame('null', $auth->handle($me)->rawBody());
     }
+
+    public function testGoogleAndFacebookCallbacksKeepSeparateStableIdentities(): void
+    {
+        $storage = new Storage(':memory:');
+        $github = $storage->account($storage->signIn(42, 'Alex'), '42');
+        self::assertNotNull($github);
+        $name = 'Alex';
+        $auth = new Auth($storage, 'https://paint-room.de', '', '', '42',
+            static function (string $url, array $form, array $headers) use (&$name): array {
+                if ($form !== []) {
+                    self::assertSame('code', $form['code']);
+                    if ($url === 'https://oauth2.googleapis.com/token') {
+                        self::assertSame('authorization_code', $form['grant_type']);
+                        self::assertArrayHasKey('code_verifier', $form);
+                    } else {
+                        self::assertSame('https://graph.facebook.com/v27.0/oauth/access_token', $url);
+                    }
+                    return ['access_token' => 'test'];
+                }
+                self::assertSame('Bearer test', $headers['Authorization']);
+                if ($url === 'https://openidconnect.googleapis.com/v1/userinfo') {
+                    return ['sub' => '42', 'name' => $name];
+                }
+                self::assertStringStartsWith('https://graph.facebook.com/v27.0/me?fields=id,name&appsecret_proof=', $url);
+                return ['id' => '42', 'name' => $name];
+            }, ['google' => ['google-client','secret'], 'facebook' => ['facebook-client','secret']]);
+        self::assertSame('["google","facebook"]', $auth->handle($this->request('/auth/providers'))->rawBody());
+        self::assertSame(503, $auth->handle($this->request('/auth/login'))->getStatusCode());
+        $ids = [];
+        foreach (['google','facebook','google','facebook'] as $provider) {
+            $login = (string) $auth->handle($this->request('/auth/login/' . $provider));
+            $state = $this->capture('/state=([a-f0-9]{64})/', $login);
+            $cookie = $this->capture('/Set-Cookie: (__Host-paint-flow=[^;]+)/i', $login);
+            $query = '?code=code&state=' . $state;
+            $other = $provider === 'google' ? 'facebook' : 'google';
+            self::assertSame(400, $auth->handle($this->request('/auth/callback/' . $other . $query, $cookie))->getStatusCode());
+            $result = $auth->handle($this->request('/auth/callback/' . $provider . $query, $cookie));
+            self::assertSame(303, $result->getStatusCode());
+            $token = $this->capture('/Set-Cookie: __Host-paint-session=([^;]+)/i', (string) $result);
+            $account = $storage->account($token, '42');
+            self::assertNotNull($account);
+            self::assertFalse($account['superadmin']);
+            self::assertSame($name, $account['name']);
+            self::assertNotSame($github['id'], $account['id']);
+            if (isset($ids[$provider])) {
+                self::assertSame($ids[$provider], $account['id']);
+            }
+            $ids[$provider] = $account['id'];
+            if (count($ids) === 2) {
+                $name = 'New display name';
+            }
+        }
+        self::assertCount(2, array_unique($ids));
+    }
 }

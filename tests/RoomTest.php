@@ -10,21 +10,26 @@ use PHPUnit\Framework\TestCase;
 final class RoomTest extends TestCase
 {
     private Room $room;
+    private Storage $storage;
 
     /** @var array<int,string> */
     private array $names = [];
+
+    /** @var array<int,int> */
+    private array $accounts = [];
 
     /** @var array<int, list<mixed>> */
     private array $messages = [];
 
     protected function setUp(): void
     {
-        $this->room = new Room(new Storage(':memory:'));
+        $this->storage = new Storage(':memory:');
+        $this->room = new Room($this->storage);
     }
 
     private function send(int $id, string $frame): void
     {
-        $this->room->receive($id, $frame, $this->names[$id] ?? 'Unknown', function (string $reply) use ($id): void {
+        $this->room->receive($id, $frame, ['id' => $this->accounts[$id] ?? $id, 'name' => $this->names[$id] ?? 'Unknown', 'superadmin' => $id === 2], function (string $reply) use ($id): void {
             $this->messages[$id][] = json_decode($reply, true, flags: JSON_THROW_ON_ERROR);
         });
     }
@@ -39,7 +44,7 @@ final class RoomTest extends TestCase
     private function stroke(int $x, string $name = 'Alice'): array
     {
         return ['path' => 'paint', 'data' => [
-            'username' => $name, 'type' => 'pencil',
+            'username' => $name, 'type' => 'pencil', 'color' => (new \PaintRoom\Server\Rooms($this->storage))->color('main',1),
             'positionStart' => ['x' => $x, 'y' => 3.5],
             'positionEnd' => ['x' => 42, 'y' => 0],
         ]];
@@ -51,18 +56,18 @@ final class RoomTest extends TestCase
         $this->login(2, 'Bob2');
         self::assertSame([
             ['path' => 'user/login', 'data' => ['username' => 'Alice']],
-            ['path' => 'user/add', 'data' => ['username' => 'Alice', 'isMe' => true]],
-            ['path' => 'user/add', 'data' => ['username' => 'Bob2', 'isMe' => false]],
+            ['path' => 'user/add', 'data' => ['username' => 'Alice', 'account' => 1, 'isMe' => true]],
+            ['path' => 'user/add', 'data' => ['username' => 'Bob2', 'account' => 2, 'isMe' => false]],
         ], $this->messages[1]);
         self::assertSame([
             ['path' => 'user/login', 'data' => ['username' => 'Bob2']],
-            ['path' => 'user/add', 'data' => ['username' => 'Alice', 'isMe' => false]],
-            ['path' => 'user/add', 'data' => ['username' => 'Bob2', 'isMe' => true]],
+            ['path' => 'user/add', 'data' => ['username' => 'Alice', 'account' => 1, 'isMe' => false]],
+            ['path' => 'user/add', 'data' => ['username' => 'Bob2', 'account' => 2, 'isMe' => true]],
         ], $this->messages[2]);
         $this->messages = [];
         $this->room->leave(1);
         $this->room->leave(1);
-        self::assertSame([2 => [['path' => 'user/remove', 'data' => ['username' => 'Alice']]]], $this->messages);
+        self::assertSame([2 => [['path' => 'user/remove', 'data' => ['username' => 'Alice', 'account' => 1]]]], $this->messages);
         $this->login(3, 'Alice');
         self::assertSame(['path' => 'user/login', 'data' => ['username' => 'Alice']], $this->messages[3][0]);
     }
@@ -72,6 +77,7 @@ final class RoomTest extends TestCase
         $this->login(1, 'Alice');
         $this->login(2, 'Bob');
         $this->messages = [];
+        $this->accounts[3] = 1;
         $this->login(3, 'Alice');
         self::assertArrayNotHasKey(2, $this->messages);
         $this->login(3, 'Fake');
@@ -79,7 +85,7 @@ final class RoomTest extends TestCase
         $this->room->leave(1);
         self::assertArrayNotHasKey(2, $this->messages);
         $this->room->leave(3);
-        self::assertSame(['path' => 'user/remove', 'data' => ['username' => 'Alice']], $this->messages[2][0]);
+        self::assertSame(['path' => 'user/remove', 'data' => ['username' => 'Alice', 'account' => 1]], $this->messages[2][0]);
     }
 
     public function testPaintIsAttributedByServerAndReplayedInCommitOrder(): void

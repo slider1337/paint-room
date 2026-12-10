@@ -66,3 +66,66 @@ test('ordered replay on join, both routes, and revocation on an open connection'
     const carol = await join('/rooms/main/socket', 'Carol', 3);
     for (const x of seen) assert.equal((await carol.next()).data.positionStart.x, x);
 });
+
+test('private room invitation, live spectator and independent canvas', {timeout: 30000}, async t => {
+    const worker = 'ws://' + serviceHost('worker') + ':8080';
+    function cookie(name, id) {
+        const php = ['php', '-r', String.raw`
+            require 'vendor/autoload.php';
+            echo (new PaintRoom\Server\Storage(getenv('PAINT_DB') ?: '/data/paint.sqlite'))->signIn((int)$argv[1], $argv[2]);
+        `, String(id), name];
+        const [bin, ...args] = containers ? ['docker', 'compose', 'exec', '-T', 'worker', ...php] : php;
+        return '__Host-paint-session=' + execFileSync(bin, args, {encoding: 'utf8'});
+    }
+    async function join(room, session) {
+        const ws = new WebSocket(worker + '/rooms/' + room + '/socket', {headers: {Cookie: session}});
+        t.after(() => ws.close());
+        const queue = [];
+        let wake;
+        ws.onmessage = event => { queue.push(JSON.parse(event.data)); wake?.(); };
+        async function take(path) {
+            for (;;) {
+                if (!queue.length) await new Promise(resolve => { wake = resolve; });
+                const frame = queue.shift();
+                if (frame.path === path) return frame.data;
+            }
+        }
+        const send = (path, data) => ws.send(JSON.stringify({path, data}));
+        await once(ws, 'open');
+        send('user/login');
+        await take('user/login');
+        return {send, take, queue};
+    }
+    const owner = cookie('Owner', 11);
+    const viewer = cookie('Spectator', 12);
+    const lobby = await join('main', owner);
+    lobby.send('room/create', {title: 'Private studio', public: false});
+    const {id} = await lobby.take('room/open');
+    const denied = new WebSocket(worker + '/rooms/' + id + '/socket', {headers: {Cookie: viewer}});
+    await once(denied, 'error');
+    const studio = await join(id, owner);
+    studio.send('room/invite', {role: 'viewer'});
+    const invitation = await studio.take('room/invite');
+    const other = await join('main', viewer);
+    other.send('room/redeem', invitation);
+    assert.equal((await other.take('room/open')).id, id);
+    const spectator = await join(id, viewer);
+    const stroke = {type: 'brush', positionStart: {x: 4, y: 0}, positionEnd: {x: 8, y: 1}};
+    spectator.send('paint', stroke);
+    spectator.send('paint/clear');
+    spectator.send('room/state');
+    assert.equal((await spectator.take('room/state')).role, 'viewer');
+    studio.send('paint', stroke);
+    const live = await spectator.take('paint');
+    assert.equal(live.username, 'Owner');
+    assert.equal(live.type, 'brush');
+    assert.match(live.color, /^#[a-f0-9]{6}$/);
+    const late = await join(id, viewer);
+    assert.deepEqual(await late.take('paint'), live);
+    other.send('room/state');
+    // Inspect the other connection through a same-worker ordering barrier.
+    while (!other.queue.some(frame => frame.path === 'room/state')) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    assert.ok(!other.queue.some(frame => frame.path === 'paint' && frame.data.username === 'Owner'));
+});
