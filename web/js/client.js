@@ -1,4 +1,4 @@
-const form = document.querySelector('form');
+const form = document.querySelector('#paint-room-login');
 const room = document.querySelector('main');
 const users = document.querySelector('ul');
 const canvas = document.querySelector('canvas');
@@ -16,11 +16,53 @@ let canDraw = false;
 function send(path, data) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({path, data}));
 }
+const colorNames = new Map();
+const copy = await fetch('/design/texte-de.json').then(response => response.json());
+const tokens = getComputedStyle(document.documentElement);
+for (const [key, name] of Object.entries(copy.farben)) {
+    const hex = tokens.getPropertyValue('--pr-c-' + key).trim().toLowerCase();
+    colorNames.set(hex, name);
+}
+
+function swatch(color, selected = false) {
+    const chip = document.createElement('span');
+    chip.className = selected ? 'swatch selected' : 'swatch';
+    chip.style.setProperty('--member-color', color);
+    const name = colorNames.get(color.toLowerCase()) ?? color;
+    chip.title = name;
+    chip.setAttribute('role', 'img');
+    chip.setAttribute('aria-label', selected ? name + ' (aktuell)' : name);
+    if (name === 'Sonnengelb' || name === 'Ocker') chip.style.setProperty('--check-color', 'var(--pr-ink)');
+    return chip;
+}
+
+function colorChoice(color, current) {
+    const label = document.createElement('label');
+    label.className = 'swatch-choice';
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'drawing-color';
+    radio.value = color;
+    radio.checked = color === current;
+    const chip = swatch(color);
+    chip.setAttribute('aria-hidden', 'true');
+    label.append(radio, chip, chip.title);
+    return label;
+}
+
+let toastTimer;
+function notify(message) {
+    const output = element('feedback');
+    output.value = message;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { output.value = ''; }, 6000);
+}
+
 function updateRoom({role, rules, palettes}) {
     canDraw = role !== 'viewer' && (rules.pencil || rules.brush);
     const tool = element('tool');
     const selected = tool.value;
-    tool.replaceChildren(...['pencil','brush'].filter(key => rules[key]).map(key => new Option(key, key)));
+    tool.replaceChildren(...['pencil','brush'].filter(key => rules[key]).map(key => new Option(key === 'pencil' ? 'Stift' : 'Pinsel', key)));
     if (rules[selected]) tool.value = selected;
     tool.disabled = !canDraw;
     element('clear').hidden = element('settings').hidden = role !== 'admin';
@@ -33,20 +75,22 @@ function updateRoom({role, rules, palettes}) {
     const palette = element('palette');
     palette.hidden = rules.size === 0;
     palette.disabled = !canDraw || !rules.change;
-    palette.replaceChildren(...JSON.parse(me.palette).map(c => new Option(c,c)));
-    palette.value = me.color;
+    element('free-color').hidden = !palette.hidden;
+    const group = palette.querySelector('.swatches');
+    const focused = group.contains(document.activeElement) ? document.activeElement.value : null;
+    group.replaceChildren(...JSON.parse(me.palette).map(color => colorChoice(color, me.color)));
+    if (focused) Array.from(group.querySelectorAll('input')).find(input => input.value === focused)?.focus();
+    for (const person of palettes) {
+        const avatar = element('member-' + person.account)?.querySelector('.avatar');
+        avatar?.style.setProperty('--member-color', person.color);
+    }
     element('assigned').hidden = rules.size === 0;
     element('assigned').querySelector('div').replaceChildren(...palettes.map(person => {
         const row = document.createElement('p');
-        row.textContent = person.name + ' ';
-        for (const color of JSON.parse(person.palette)) {
-            const swatch = document.createElement('input');
-            swatch.type = 'color';
-            swatch.disabled = true;
-            swatch.value = color;
-            swatch.title = color;
-            row.append(swatch);
-        }
+        row.className = 'person-colors';
+        const current = colorNames.get(person.color.toLowerCase()) ?? person.color;
+        row.append(person.name + ' · ' + current);
+        for (const color of JSON.parse(person.palette)) row.append(swatch(color, color === person.color));
         return row;
     }));
 }
@@ -68,7 +112,7 @@ function appendStroke(stroke) {
 function stopReplay() {
     if (replayFrame !== null) cancelAnimationFrame(replayFrame);
     replayFrame = null;
-    redraw.textContent = 'Redraw';
+    redraw.textContent = 'Erneut abspielen';
 }
 
 function finishReplay() {
@@ -116,7 +160,7 @@ function receive({path, data}) {
             element('rooms').value = roomId;
             break;
         case 'text':
-            element('feedback').value = data.text;
+            notify(data.text);
             status.value = data.text;
             submit.disabled = false;
             break;
@@ -137,7 +181,17 @@ function receive({path, data}) {
         case 'user/add': {
             const item = document.createElement('li');
             item.id = 'member-' + data.account;
-            item.textContent = data.username + (data.isMe ? ' (Me)' : '');
+            const avatar = document.createElement('span');
+            avatar.className = 'avatar';
+            avatar.setAttribute('aria-hidden', 'true');
+            avatar.textContent = data.username.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase('de');
+            item.append(avatar, data.username);
+            if (data.isMe) {
+                const badge = document.createElement('span');
+                badge.className = 'pill';
+                badge.textContent = 'Du';
+                item.append(badge);
+            }
             users.append(item);
             send('room/state');
             break;
@@ -168,17 +222,18 @@ async function enterRoom() {
             const links = Object.entries(labels).filter(([id]) => enabled.includes(id)).map(([id, label]) => {
                 const link = document.createElement('a');
                 link.href = id === 'github' ? '/auth/login' : '/auth/login/' + id;
-                link.textContent = 'Sign in with ' + label;
+                link.className = 'button';
+                link.textContent = copy.auth[id] ?? 'Weiter mit ' + label;
                 return link;
             });
             element('providers').replaceChildren(...links);
             element('providers').hidden = false;
             submit.hidden = true;
-            status.value = links.length ? '' : 'Sign-in is awaiting provider configuration.';
+            status.value = links.length ? '' : 'Die Anmeldung wird noch eingerichtet.';
             return;
         }
         accountId = account.id;
-        submit.textContent = 'Rejoin as ' + account.name;
+        submit.textContent = 'Erneut beitreten als ' + account.name;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
         socket = new WebSocket(endpoint);
         socket.onopen = () => socket.send(JSON.stringify({path: 'user/login'}));
@@ -188,11 +243,11 @@ async function enterRoom() {
             room.hidden = true;
             form.hidden = false;
             submit.disabled = false;
-            status.value = 'Connection closed. Please rejoin the room.';
+            status.value = 'Die Verbindung wurde getrennt. Tritt dem Raum erneut bei.';
         };
     } catch {
-        status.value = 'Unable to connect. Please try again.';
-        submit.textContent = 'Retry';
+        status.value = 'Verbindung fehlgeschlagen. Versuch es erneut.';
+        submit.textContent = 'Erneut versuchen';
         submit.disabled = false;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
     }
@@ -204,7 +259,7 @@ document.querySelector('#logout').onclick = async () => {
         if (!response.ok) throw new Error();
         location.replace('/');
     } catch {
-        window.alert('Sign out failed. Please try again.');
+        notify('Abmelden fehlgeschlagen. Versuch es erneut.');
     }
 };
 enterRoom();
@@ -245,7 +300,7 @@ redraw.onclick = () => {
     let start;
     let index = 0;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    redraw.textContent = 'Skip replay';
+    redraw.textContent = 'Wiedergabe überspringen';
 
     function frame(now) {
         start ??= now;
@@ -259,16 +314,19 @@ redraw.onclick = () => {
     replayFrame = requestAnimationFrame(frame);
 };
 
-document.querySelector('#clear').onclick = () => {
-    if (confirm('Do you really want to delete the picture?') && socket.readyState === WebSocket.OPEN) {
-        socket.send(JSON.stringify({path: 'paint/clear'}));
-    }
+const clearDialog = element('clear-dialog');
+element('clear').onclick = () => {
+    clearDialog.returnValue = '';
+    clearDialog.showModal();
 };
+clearDialog.addEventListener('close', () => {
+    if (clearDialog.returnValue === 'clear' && !element('clear').hidden) send('paint/clear');
+});
 
 element('rooms').onchange = event => location.assign('/?room=' + encodeURIComponent(event.target.value));
 element('rooms').onfocus = () => send('room/list');
 element('create').onclick = () => send('room/create', {title: element('title').value, public: element('public').checked});
-element('invite').onclick = () => send('room/invite', {role: element('invite-role').value});
+element('invite').onclick = () => send('room/invite', {role: document.querySelector('[name=invite-role]:checked').value});
 for (const key of ['color','palette']) element(key).onchange = event => {
     send('room/color', {color: event.target.value});
     send('room/state');
