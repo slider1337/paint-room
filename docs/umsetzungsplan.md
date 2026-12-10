@@ -1,6 +1,6 @@
 # Umsetzungsplan für Paint-Room
 
-Ausgangspunkt war ein PHP-Worker mit Teilnehmern und Zeichenstrichen im Speicher. Der Browser kennt den Stift und spielt Redraw lokal ab. Der Plan führt schrittweise von diesem Stand zu den Raumfunktionen aus der [AGENTS.md](../AGENTS.md). Etappe 1 ist umgesetzt. In Etappe 2 funktionieren Konten und Sitzungen mit GitHub. Die Anmeldung über Google und Facebook steht noch aus. Etappen 3 und 4 sind implementiert. Die Konfiguration für den Betrieb steht in der README.
+Ausgangspunkt war ein PHP-Worker mit Teilnehmern und Zeichenstrichen im Speicher. Der Browser kennt den Stift und spielt Redraw lokal ab. Der Plan führt schrittweise von diesem Stand zu den Raumfunktionen aus der [AGENTS.md](../AGENTS.md). Etappe 1 ist umgesetzt. Etappe 2 unterstützt Google, Facebook und GitHub mit gemeinsamen lokalen Sitzungen. Für die produktive Abnahme müssen die Anbieter konfiguriert sein. Etappen 3 und 4 sind implementiert. Die Konfiguration für den Betrieb steht in der README.
 
 ## 1. Raumzustand adressierbar und dauerhaft machen
 

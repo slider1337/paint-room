@@ -45,4 +45,25 @@ final class StorageTest extends TestCase
         self::assertNull($storage->account($first, '42'));
         self::assertNotNull($storage->account($second, '42'));
     }
+
+    public function testUpgradePreservesExistingSessionAndAccountId(): void
+    {
+        $file = tempnam(sys_get_temp_dir(), 'paint-auth-upgrade');
+        self::assertIsString($file);
+        try {
+            $legacy = new PDO('sqlite:' . $file);
+            $legacy->exec("CREATE TABLE accounts (id INTEGER PRIMARY KEY, github_id INTEGER NOT NULL UNIQUE, name TEXT NOT NULL);
+                CREATE TABLE sessions (digest TEXT PRIMARY KEY, account INTEGER NOT NULL, expires INTEGER NOT NULL);
+                INSERT INTO accounts VALUES (17, 42, 'Alex')");
+            $legacy->prepare('INSERT INTO sessions VALUES (?,17,?)')->execute([hash('sha256','old-session'), time()+600]);
+            $storage = new Storage($file);
+            $expected = ['id'=>17,'name'=>'Alex','superadmin'=>true];
+            self::assertSame($expected, $storage->account('old-session','42'));
+            $storage->signInWithProvider('google','42','Alex');
+            $again = new Storage($file);
+            self::assertSame($expected, $again->account($again->signIn(42,'Alex'),'42'));
+        } finally {
+            unlink($file);
+        }
+    }
 }

@@ -13,7 +13,14 @@ final readonly class Auth
     public const string SESSION = '__Host-paint-session';
     private const string FLOW = '__Host-paint-flow';
 
-    /** @param Closure(string, array<string,string>, array<string,string>):array<string,mixed> $fetch */
+    private const PROVIDERS = [
+        'github' => ['https://github.com/login/oauth/authorize', 'https://github.com/login/oauth/access_token', 'https://api.github.com/user'],
+        'google' => ['https://accounts.google.com/o/oauth2/v2/auth', 'https://oauth2.googleapis.com/token', 'https://openidconnect.googleapis.com/v1/userinfo'],
+        'facebook' => ['https://www.facebook.com/v27.0/dialog/oauth', 'https://graph.facebook.com/v27.0/oauth/access_token', 'https://graph.facebook.com/v27.0/me?fields=id,name'],
+    ];
+
+    /** @param array<string,array{string,string}> $credentials
+     * @param Closure(string, array<string,string>, array<string,string>):array<string,mixed> $fetch */
     public function __construct(
         private Storage $storage,
         private string $origin,
@@ -21,6 +28,7 @@ final readonly class Auth
         private string $secret,
         private string $adminId,
         private Closure $fetch,
+        private array $credentials = [],
     ) {
     }
 
@@ -41,48 +49,71 @@ final readonly class Auth
             $this->storage->logout($session);
             return self::cookie(new Response(204), self::SESSION, '', 0);
         }
-        if ($request->method() !== 'GET' || !in_array($path, ['/auth/login', '/auth/callback'], true)) {
+        $clients = ['github' => [$this->clientId, $this->secret]] + $this->credentials;
+        if ($path === '/auth/providers' && $request->method() === 'GET') {
+            $enabled = array_keys(array_filter($clients, static fn (array $pair): bool => $pair[0] !== '' && $pair[1] !== ''));
+            return new Response(200, ['Content-Type' => 'application/json'], json_encode($enabled, JSON_THROW_ON_ERROR));
+        }
+        if ($request->method() !== 'GET' || !preg_match('~^/auth/(login|callback)(?:/(google|facebook))?$~D', $path, $parts)) {
             return new Response(404);
         }
-        if ($this->clientId === '' || $this->secret === '') {
-            return new Response(503, [], 'GitHub login has not been configured.');
+        $provider = $parts[2] ?? 'github';
+        [$clientId, $secret] = $clients[$provider] ?? ['', ''];
+        if ($clientId === '' || $secret === '') {
+            return new Response(503, [], 'This sign-in provider is unavailable.');
         }
-        $callback = $this->origin . '/auth/callback';
-        if ($path === '/auth/login') {
+        [$authorize, $exchange, $profile] = self::PROVIDERS[$provider];
+        $callback = $this->origin . '/auth/callback' . ($provider === 'github' ? '' : '/' . $provider);
+        if ($parts[1] === 'login') {
             if ($request->header('host') !== parse_url($this->origin, PHP_URL_HOST)) {
-                return new Response(302, ['Location' => $this->origin . '/auth/login']);
+                return new Response(302, ['Location' => $this->origin . $path]);
             }
             $verifier = bin2hex(random_bytes(32));
             $state = time() . '.' . $verifier;
-            $url = 'https://github.com/login/oauth/authorize?' . http_build_query([
-                'client_id' => $this->clientId, 'redirect_uri' => $callback,
-                'state' => hash_hmac('sha256', $state, $this->secret),
-                'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
-                'code_challenge_method' => 'S256',
-            ]);
-            return self::cookie(new Response(302, ['Location' => $url]), self::FLOW, $state, 600);
+            $parameters = ['client_id' => $clientId, 'redirect_uri' => $callback, 'response_type' => 'code',
+                'state' => hash_hmac('sha256', $provider . ':' . $state, $secret)];
+            if ($provider !== 'facebook') {
+                $parameters['code_challenge'] = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+                $parameters['code_challenge_method'] = 'S256';
+            }
+            if ($provider !== 'github') {
+                $parameters['scope'] = $provider === 'google' ? 'openid profile' : 'public_profile';
+            }
+            return self::cookie(new Response(302, ['Location' => $authorize . '?' . http_build_query($parameters)]), self::FLOW, $state, 600);
         }
         $flow = $request->cookie(self::FLOW);
         $state = $request->get('state');
         $code = $request->get('code');
         if (!is_string($flow) || !preg_match('/\A([0-9]+)\.([a-f0-9]{64})\z/', $flow, $matches)
             || (int) $matches[1] < time() - 600 || !is_string($code) || $code === '' || !is_string($state)
-            || !hash_equals(hash_hmac('sha256', $flow, $this->secret), $state)) {
+            || !hash_equals(hash_hmac('sha256', $provider . ':' . $flow, $secret), $state)) {
             return new Response(400, [], 'Login expired or cancelled. Return to the room and try again.');
         }
-        $result = ($this->fetch)('https://github.com/login/oauth/access_token', [
-            'client_id' => $this->clientId, 'client_secret' => $this->secret, 'code' => $code,
-            'redirect_uri' => $callback, 'code_verifier' => $matches[2],
-        ], []);
+        $form = ['client_id' => $clientId, 'client_secret' => $secret, 'code' => $code, 'redirect_uri' => $callback];
+        if ($provider !== 'facebook') {
+            $form['code_verifier'] = $matches[2];
+        }
+        if ($provider === 'google') {
+            $form['grant_type'] = 'authorization_code';
+        }
+        $result = ($this->fetch)($exchange, $form, []);
         $bearer = $result['access_token'] ?? null;
         if (!is_string($bearer) || $bearer === '' || strpbrk($bearer, "\r\n") !== false) {
-            return new Response(502, [], 'GitHub login failed. Please try again.');
+            return new Response(502, [], 'Sign-in failed. Please try again.');
         }
-        $user = ($this->fetch)('https://api.github.com/user', [], ['Authorization' => 'Bearer ' . $bearer]);
-        if (!is_int($user['id'] ?? null) || $user['id'] < 1 || !is_string($user['login'] ?? null) || $user['login'] === '') {
-            return new Response(502, [], 'GitHub account unavailable. Please try again.');
+        if ($provider === 'facebook') {
+            $profile .= '&appsecret_proof=' . hash_hmac('sha256', $bearer, $secret);
         }
-        $token = $this->storage->signIn($user['id'], $user['login']);
+        $user = ($this->fetch)($profile, [], ['Authorization' => 'Bearer ' . $bearer]);
+        $subject = $user[$provider === 'google' ? 'sub' : 'id'] ?? null;
+        $name = $user[$provider === 'github' ? 'login' : 'name'] ?? null;
+        if ($provider === 'github' && is_int($subject) && $subject > 0) {
+            $subject = (string) $subject;
+        }
+        if (!is_string($subject) || $subject === '' || !is_string($name) || trim($name) === '') {
+            return new Response(502, [], 'Account details unavailable. Please try again.');
+        }
+        $token = $this->storage->signInWithProvider($provider, $subject, $name);
         $this->storage->logout($session);
         $redirect = self::cookie(new Response(303, ['Location' => '/']), self::FLOW, '', 0);
         return self::cookie($redirect, self::SESSION, $token, 86400);
