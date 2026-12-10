@@ -6,11 +6,32 @@ services:
       context: .
       target: worker
     restart: unless-stopped
+    volumes: [canvas:/data]
     networks: [room]
     healthcheck:
       test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8080) ? 0 : 1);"]
       interval: 10s
       start_period: 5s
+      timeout: 3s
+      retries: 5
+
+  auth:
+    image: paint-room-worker:${PAINT_TAG:-local}
+    command: ["php", "bin/auth.php", "start"]
+    restart: unless-stopped
+    volumes: [canvas:/data]
+    environment:
+      PAINT_ORIGIN: "${PAINT_ORIGIN:-https://paint-room.de}"
+      PAINT_CLIENT_ID: "${PAINT_CLIENT_ID:-}"
+      PAINT_CLIENT_SECRET: "${PAINT_CLIENT_SECRET:-}"
+      PAINT_ADMIN_GITHUB_ID: "${PAINT_ADMIN_GITHUB_ID:-}"
+    networks: [room, outbound]
+    depends_on:
+      worker:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8081) ? 0 : 1);"]
+      interval: 10s
       timeout: 3s
       retries: 5
 
@@ -20,6 +41,8 @@ services:
       context: .
       target: web
     depends_on:
+      auth:
+        condition: service_healthy
       worker:
         condition: service_healthy
     restart: unless-stopped
@@ -35,7 +58,11 @@ services:
       timeout: 3s
       retries: 5
 
+volumes:
+  canvas:
+
 networks:
+  outbound:
   room:
     internal: true
   benna-web:

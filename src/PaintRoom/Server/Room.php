@@ -12,11 +12,12 @@ final class Room
     /** @var array<int, array{name: string, send: Closure(string): void}> */
     private array $members = [];
 
-    /** @var list<string> Encoded strokes in drawing order. */
-    private array $picture = [];
+    public function __construct(private readonly Storage $storage, private readonly string $roomId = 'main')
+    {
+    }
 
     /** @param Closure(string): void $send */
-    public function receive(int $id, string $frame, Closure $send): void
+    public function receive(int $id, string $frame, string $name, Closure $send): void
     {
         try {
             $message = json_decode($frame, true, 8, JSON_THROW_ON_ERROR);
@@ -31,7 +32,7 @@ final class Room
         $path = $message['path'] ?? null;
         $data = $message['data'] ?? null;
         if ($path === 'user/login') {
-            $this->login($id, is_array($data) ? ($data['username'] ?? null) : null, $send);
+            $this->login($id, $name, $send);
             return;
         }
 
@@ -40,8 +41,8 @@ final class Room
         }
 
         if ($path === 'paint/clear') {
-            $this->picture = [];
-            $this->broadcast($id, self::message('paint/clear'));
+            $this->storage->clear($this->roomId);
+            $this->broadcast(null, self::message('paint/clear'));
         } elseif ($path === 'paint' && ($stroke = Stroke::parse($data)) !== null) {
             $paint = self::message('paint', [
                 'username' => $this->members[$id]['name'],
@@ -49,30 +50,30 @@ final class Room
                 'positionStart' => $stroke->start,
                 'positionEnd' => $stroke->end,
             ]);
-            $this->picture[] = $paint;
-            $this->broadcast($id, $paint);
+            $this->storage->append($this->roomId, $paint);
+            $this->broadcast(null, $paint);
         }
     }
 
     /** @param Closure(string): void $send */
-    private function login(int $id, mixed $name, Closure $send): void
+    private function login(int $id, string $name, Closure $send): void
     {
-        if (isset($this->members[$id]) || !is_string($name)
-            || !preg_match('/\A[a-zA-Z0-9]{1,64}\z/', $name)
-            || in_array($name, array_column($this->members, 'name'), true)
-        ) {
-            $send(self::message('text', ['text' => 'This username is not valid!']));
+        if (isset($this->members[$id])) {
+            $send(self::message('text', ['text' => 'Already joined.']));
             return;
         }
 
+        $firstConnection = !in_array($name, array_column($this->members, 'name'), true);
         $this->members[$id] = ['name' => $name, 'send' => $send];
         $send(self::message('user/login', ['username' => $name]));
-        foreach ($this->picture as $paint) {
+        foreach ($this->storage->picture($this->roomId) as $paint) {
             $send($paint);
         }
-        $this->broadcast($id, self::message('user/add', ['username' => $name, 'isMe' => false]));
-        foreach ($this->members as $otherId => $member) {
-            $send(self::message('user/add', ['username' => $member['name'], 'isMe' => $id === $otherId]));
+        if ($firstConnection) {
+            $this->broadcast($id, self::message('user/add', ['username' => $name, 'isMe' => false]));
+        }
+        foreach (array_unique(array_column($this->members, 'name')) as $memberName) {
+            $send(self::message('user/add', ['username' => $memberName, 'isMe' => $name === $memberName]));
         }
     }
 
@@ -83,10 +84,12 @@ final class Room
         }
         $name = $this->members[$id]['name'];
         unset($this->members[$id]);
-        $this->broadcast($id, self::message('user/remove', ['username' => $name]));
+        if (!in_array($name, array_column($this->members, 'name'), true)) {
+            $this->broadcast($id, self::message('user/remove', ['username' => $name]));
+        }
     }
 
-    private function broadcast(int $except, string $message): void
+    private function broadcast(?int $except, string $message): void
     {
         foreach ($this->members as $id => $member) {
             if ($id !== $except) {

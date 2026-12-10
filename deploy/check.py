@@ -41,6 +41,9 @@ def check(path, expected, *, origin=None):
 check("/", 200)
 check("/composer.json", 404)
 check("/wss2/paintroom", 403, origin="https://example.org")
-for route in ["/paintroom", "/wss2/paintroom"]:
-    check(route, 101, origin="https://" + host)
+for route in ["/paintroom", "/wss2/paintroom", "/rooms/main/socket"]:
+    check(route, 401, origin="https://" + host)
 print("Static site and WebSocket proxy OK")
+
+with opener.open("http://" + address + "/auth/session", timeout=5) as response:
+    assert response.read() == b"null"

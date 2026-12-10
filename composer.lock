@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "c98bd8ea61fe2b4647249b4ebb7dc238",
+    "content-hash": "2d36f3d0f7b10891678f417005fea993",
     "packages": [
         {
             "name": "workerman/coroutine",
@@ -2159,6 +2159,7 @@
     "prefer-lowest": false,
     "platform": {
         "php": "^8.5",
+        "ext-pdo_sqlite": "*",
         "ext-pcntl": "*",
         "ext-posix": "*"
     },

@@ -1,30 +1,68 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { execFileSync } from 'node:child_process';
 
-test('WebSocket handshake, membership and drawing across both routes', { timeout: 8000 }, async t => {
-    async function join(path, username) {
-        const ws = new WebSocket('ws://127.0.0.1:8080' + path);
+const containers = process.env.PAINT_CONTAINER_TEST === '1';
+
+function serviceHost(service) {
+    if (!containers) return '127.0.0.1';
+    const id = execFileSync('docker', ['compose', 'ps', '-q', service], {encoding: 'utf8'}).trim();
+    return execFileSync('docker', ['inspect', '-f',
+        '{{(index .NetworkSettings.Networks "paint-room_room").IPAddress}}', id], {encoding: 'utf8'}).trim();
+}
+
+test('ordered replay on join, both routes, and revocation on an open connection', {timeout: containers ? 90000 : 10000}, async t => {
+    const sessions = new Map();
+    async function join(path, username, id) {
+        const php = ['php', '-r', String.raw`
+            require 'vendor/autoload.php';
+            echo (new PaintRoom\Server\Storage(getenv('PAINT_DB') ?: '/data/paint.sqlite'))->signIn((int)$argv[1], $argv[2]);
+        `, String(id), username];
+        const [binary, ...args] = containers ? ['docker', 'compose', 'exec', '-T', 'worker', ...php] : php;
+        const token = execFileSync(binary, args, {encoding: 'utf8'});
+        const cookie = '__Host-paint-session=' + token;
+        sessions.set(username, cookie);
+        const ws = new WebSocket('ws://' + serviceHost('worker') + ':8080' + path, {headers: {Cookie: cookie}});
         t.after(() => ws.close());
+        // One FIFO for replay and live frames, including messages arriving before the next await.
+        const frames = [];
+        let wake;
+        ws.onmessage = event => { frames.push(JSON.parse(event.data)); wake?.(); };
+        async function next() {
+            if (!frames.length) await new Promise(resolve => { wake = resolve; });
+            return frames.shift();
+        }
         await once(ws, 'open');
-        const ready = new Promise(resolve => {
-            ws.onmessage = event => {
-                const {path, data} = JSON.parse(event.data);
-                if (path === 'user/add' && data.isMe) resolve(data.username);
-            };
-        });
-        ws.send(JSON.stringify({path: 'user/login', data: {username}}));
-        assert.equal(await ready, username);
-        return ws;
+        ws.send(JSON.stringify({path: 'user/login', data: {username: 'forged'}}));
+        assert.deepEqual(await next(), {path: 'user/login', data: {username}});
+        return {ws, next};
     }
-
-    const alice = await join('/paintroom', 'Alice');
-    const bob = await join('/wss2/paintroom', 'Bob');
-    const data = {type: 'pencil', positionStart: {x: 1, y: 2}, positionEnd: {x: 3, y: 4}};
-    const received = once(bob, 'message');
-    alice.send(JSON.stringify({path: 'paint', data}));
-    assert.deepEqual(JSON.parse((await received)[0].data), {path: 'paint', data: {...data, username: 'Alice'}});
-    const left = once(alice, 'message');
-    bob.close();
-    assert.deepEqual(JSON.parse((await left)[0].data), {path: 'user/remove', data: {username: 'Bob'}});
+    const alice = await join('/paintroom', 'Alice', 1);
+    assert.equal((await alice.next()).path, 'user/add');
+    const stroke = x => ({path: 'paint', data: {type: 'pencil', positionStart: {x, y: 2}, positionEnd: {x: 3, y: 4}}});
+    alice.ws.send(JSON.stringify(stroke(1)));
+    assert.equal((await alice.next()).data.username, 'Alice');
+    const joining = join('/wss2/paintroom', 'Bob', 2);
+    alice.ws.send(JSON.stringify(stroke(2)));
+    const bob = await joining;
+    alice.ws.send(JSON.stringify(stroke(3)));
+    const seen = [];
+    while (seen.length < 3) {
+        const frame = await bob.next();
+        if (frame.path === 'paint') seen.push(frame.data.positionStart.x);
+    }
+    assert.deepEqual(seen, [1, 2, 3]);
+    const logout = await fetch('http://' + serviceHost('auth') + ':8081/auth/logout', {
+        method: 'POST', headers: {Cookie: sessions.get('Bob'), Origin: 'https://paint-room.de'},
+    });
+    assert.equal(logout.status, 204);
+    const closed = once(bob.ws, 'close');
+    bob.ws.send(JSON.stringify({path: 'paint/clear'}));
+    await closed;
+    if (containers) {
+        execFileSync('docker', ['compose', 'up', '-d', '--no-deps', '--force-recreate', '--wait', 'worker']);
+    }
+    const carol = await join('/rooms/main/socket', 'Carol', 3);
+    for (const x of seen) assert.equal((await carol.next()).data.positionStart.x, x);
 });

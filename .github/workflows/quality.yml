@@ -16,7 +16,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
-          extensions: pcntl, posix, mbstring, dom, xml, xmlwriter, simplexml
+          extensions: pdo_sqlite, pcntl, posix, mbstring, dom, xml, xmlwriter, simplexml
           coverage: xdebug
           tools: composer:v2
       - run: composer validate --strict
@@ -30,8 +30,10 @@ jobs:
         with:
           node-version: '24'
       - run: |
+          export PAINT_DB="$RUNNER_TEMP/socket-test.sqlite"
+          php bin/auth.php start -d
           php bin/start.php start -d
-          trap 'php bin/start.php stop' EXIT
+          trap 'php bin/start.php stop; php bin/auth.php stop' EXIT
           node --test tests/socket.mjs
 
   containers:
@@ -47,18 +49,22 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
       - name: Build and verify isolated containers
         shell: bash
         run: |
           set -euo pipefail
           docker network create benna-web
-          trap 'docker compose down' EXIT
+          trap 'docker compose down -v' EXIT
           docker compose up -d --build --wait --wait-timeout 90
           docker compose exec -T web nginx -t
           address=$(docker inspect -f '{{(index .NetworkSettings.Networks "benna-web").IPAddress}}' "$(docker compose ps -q web)")
           for host in paint-room.de www.paint-room.de; do
             PAINT_HOST="$host" python3 deploy/check.py "$address"
           done
+          PAINT_CONTAINER_TEST=1 node --test tests/socket.mjs
       - name: Deploy tested images to Paint Room
         if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
         env:

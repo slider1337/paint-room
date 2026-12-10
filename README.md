@@ -1,78 +1,43 @@
 # Paint Room
 
-Draw together in a single shared browser canvas. The PHP 8.5 server uses
-Workerman. The browser client uses native WebSockets, Canvas and Pointer Events.
-There is no frontend build step.
+Draw together on a shared browser canvas. The PHP 8.5 WebSocket worker handles one stable room (`main`). A second HTTP process handles GitHub OAuth. Both use the same SQLite database. The site and login page are public.
 
-## Run locally
+## Setup
 
-Use Linux with PHP 8.5 CLI, pcntl, posix and Composer 2. For development also
-install the PHP XML and mbstring modules and Xdebug for coverage.
+Register a GitHub OAuth App with homepage `https://paint-room.de` and callback `https://paint-room.de/auth/callback`. For a local instance, use an HTTPS reverse proxy and register its origin and callback separately. Forward `/auth/` to the HTTP service on 8081, and WebSocket upgrades on `/rooms/main/socket`, `/paintroom` and `/wss2/paintroom` to the worker on 8080. Keep both backend ports private.
 
-```sh
-composer install
-PAINT_LISTEN=127.0.0.1:8080 php bin/start.php
+Configure these variables in the local Compose `.env` or, for automatic deployments, in `/opt/paint-room/auth.env` on the server (readable only by the deployment user):
+
+```dotenv
+PAINT_ORIGIN=https://paint-room.de
+PAINT_CLIENT_ID=
+PAINT_CLIENT_SECRET=
+PAINT_ADMIN_GITHUB_ID=
 ```
 
-In a second terminal run `php -S 127.0.0.1:8000 -t web` and open
-http://127.0.0.1:8000 in two tabs. Choose distinct alphanumeric names
-(1–64 characters). Draw with a mouse, touch or pen. Clear affects everyone.
+Set the client ID and secret from the OAuth App. Set the optional admin value to the intended person's **numeric GitHub user ID**. An empty value gives no account superadmin status. The account ID survives GitHub username changes. Each browser has a separate session valid for one day. Sign out revokes that session on HTTP and on subsequent WebSocket actions. Login from www redirects to the configured origin.
 
-## Hosting
-
-Serve only the web/ directory. Use `composer install --no-dev` and supervise
-`php bin/start.php start` in the foreground. The default listener is
-0.0.0.0:8080. Bind to loopback with PAINT_LISTEN when proxying on the same host.
-Workerman writes its PID and log files under bin/ which must be writable.
-
-HTTP clients use ws://HOST:8080/paintroom. For HTTPS forward WebSocket upgrades
-from /wss2/paintroom on the same origin to the worker. Both /paintroom and
-/wss2/paintroom are accepted upstream. Keep the worker port private.
-
-The room lives in one worker. Restarting it discards the picture. Strokes
-accumulate in memory until a participant clears the canvas. Names are display
-labels only. For a private room restrict access to both HTTP and WebSocket
-traffic at the proxy. Use rate limits before exposing a public instance.
-
-## Checks
-
-```sh
-composer validate --strict
-composer audit
-composer analyse
-composer test
-XDEBUG_MODE=coverage composer coverage
-```
-
-PHPStan level 10 checks src/, bin/ and tests/. PHPUnit measures executable
-lines in src/ and fails the coverage check below 90%. The CLI entry points
-and browser code are outside this metric. With a fresh local worker on port
-8080, run `node --test tests/socket.mjs` (Node 24) to check both routes,
-drawing and disconnect notifications. Use an isolated worker for this test
-because it adds a stroke to the canvas.
-
-## Docker behind nginx-proxy
-
-Use an existing nginx-proxy and acme-companion on the external Docker network
-`benna-web`. Point the DNS name at the proxy first. Both `paint-room.de` and `www.paint-room.de` must resolve to the proxy.
-
-From the project directory on a server with Docker Compose v2:
+Use Docker Compose with the existing `benna-web` reverse-proxy network:
 
 ```sh
 bash deploy/start.sh
 ```
 
-Access is public. Anyone can choose an available display name, draw and clear
-the shared canvas. The proxy must forward Host, Origin and Upgrade unchanged and
-terminate HTTPS. Only web joins benna-web and advertises VIRTUAL_HOST,
-VIRTUAL_PORT and ACME_HOST. No host ports are published. The PHP worker runs
-on a separate internal network shared only with web.
+The room worker commits each stroke before sending it to all clients. Joining reloads the committed picture, followed by live updates. Clear removes the current room's strokes. The named volume `paint-room_canvas` holds the drawing, local accounts and sessions across deployments. Removing the volume removes this data. The first upgrade from the in-memory version starts with an empty canvas.
 
-Check `docker compose ps` and `docker compose logs --tail=50`. Both HTTPS
-hostnames should return 200 without credentials after certificate issuance.
-The container tests check the page and both WebSocket routes anonymously,
-including rejection of connections from unrelated origins. Restarting the
-worker clears the in-memory canvas.
+## Checks
+
+Use Linux with PHP 8.5 CLI, pcntl, posix, pdo_sqlite, XML, mbstring, Xdebug and Composer 2. Run:
+
+```sh
+composer install
+composer validate --strict
+composer audit
+composer analyse
+XDEBUG_MODE=coverage composer coverage
+```
+
+The quality workflow also runs the real HTTP and WebSocket processes against a temporary SQLite database, followed by the Docker proxy checks. The integration test provisions test accounts directly in its isolated database. For an end-to-end provider check, sign in with two different GitHub accounts in separate browser profiles, draw, restart the worker and rejoin. After signing out of one profile, another tab of that profile should be unable to clear the picture.
 
 ## Automatic deployment
 
@@ -81,8 +46,7 @@ runs on master transfer the two tested images over SSH to the production
 Docker host. Pull requests run the checks without production credentials.
 Each release uses a private directory under /opt/paint-room/releases.
 The current symlink advances after Compose health checks pass. A health
-check failure attempts to restart the preceding release. Deployment resets
-the in-memory canvas. No other Compose projects are updated.
+check failure attempts to restart the preceding release. No other Compose projects are updated.
 
 Configure GitHub Actions for this repository:
 

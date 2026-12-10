@@ -12,9 +12,7 @@
     <header><img src="img/paint-room.png" alt="" width="40" height="40"> Paint Room</header>
     <form id="paint-room-login">
         <h1>Join the room</h1>
-        <label for="username">Display name</label>
-        <input id="username" name="username" required autofocus maxlength="64" pattern="[a-zA-Z0-9]+" autocomplete="nickname">
-        <button>Start drawing</button>
+        <button disabled>Sign in with GitHub</button>
         <output role="alert"></output>
     </form>
     <main id="paint-room" hidden>
@@ -23,6 +21,7 @@
             <div class="controls">
                 <button id="redraw">Redraw</button>
                 <button id="clear">Clear</button>
+                <button id="logout">Sign out</button>
             </div>
         </section>
         <aside><h2>Users</h2><ul id="paint-member-list"></ul></aside>
