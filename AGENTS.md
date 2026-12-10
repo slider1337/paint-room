@@ -2,7 +2,7 @@
 
 ## Produktziel
 
-Menschen melden sich per Social Login an und können öffentliche oder private Zeichenräume anlegen. Jeder Raum hat eine eigene gemeinsame Leinwand. Wer beitritt, sieht das aktuelle Bild und kann alle weiteren Striche live verfolgen.
+Menschen melden sich mit ihrem Google- oder Facebook-Konto an und können öffentliche oder private Zeichenräume anlegen. Jeder Raum hat eine eigene gemeinsame Leinwand. Wer beitritt, sieht das aktuelle Bild und kann alle weiteren Striche live verfolgen.
 
 ## Rollen und Rechte
 
