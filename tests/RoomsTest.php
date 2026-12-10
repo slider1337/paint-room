@@ -9,6 +9,8 @@ use PHPUnit\Framework\TestCase;
 
 final class RoomsTest extends TestCase
 {
+    /** @var list<string> */
+    private array $frames = [];
     private Storage $db;
     private Rooms $rooms;
     private const OWNER = ['id'=>1,'name'=>'Owner','superadmin'=>false];
@@ -74,12 +76,21 @@ final class RoomsTest extends TestCase
         $this->rooms->change($id,self::OWNER,'#123456');
     }
 
+    /** @return array<string,mixed> */
+    private function lastFrame(): array
+    {
+        $frame = end($this->frames);
+        self::assertIsString($frame);
+        /** @var array<string,mixed> $message */
+        $message = json_decode($frame,true,flags: JSON_THROW_ON_ERROR);
+        return $message;
+    }
+
     public function testSocketCommandsAndLiveIsolation(): void
     {
         $main = new Room($this->db);
-        $frames = [];
-        $capture = static function (string $message) use (&$frames): void {
-            $frames[] = json_decode($message,true,flags: JSON_THROW_ON_ERROR);
+        $capture = function (string $message): void {
+            $this->frames[] = $message;
         };
         $send = static function (Room $room,string $path,mixed $data = null,bool $guest = false) use ($capture): void {
             $actor = $guest ? self::GUEST : self::OWNER;
@@ -88,7 +99,7 @@ final class RoomsTest extends TestCase
         $send($main,'user/login');
         $send($main,'room/create',['title'=>'A','public'=>true]);
         /** @var array{data:array{id:string}} $opened */
-        $opened = end($frames);
+        $opened = $this->lastFrame();
         $id = $opened['data']['id'];
         $room = new Room($this->db,$id);
         $send($room,'user/login');
@@ -97,17 +108,17 @@ final class RoomsTest extends TestCase
         $send($room,'room/state');
         $send($room,'room/invite',['role'=>'artist']);
         /** @var array{data:array{token:string}} $invite */
-        $invite = end($frames);
+        $invite = $this->lastFrame();
         $send($room,'room/settings',self::RULES);
         $brush = ['type'=>'brush','positionStart'=>['x'=>0,'y'=>0],'positionEnd'=>['x'=>1,'y'=>1]];
         $send($room,'paint',$brush,true);
         $send($room,'paint',array_replace($brush,['type'=>'pencil']));
         $send($room,'paint',$brush + ['color'=>'invalid']);
         self::assertSame([],iterator_to_array($this->db->picture($id)));
-        $frames = [];
+        $this->frames = [];
         $send($room,'paint',$brush);
-        self::assertCount(2,$frames);
-        self::assertSame(reset($frames),end($frames));
+        self::assertCount(2,$this->frames);
+        self::assertSame($this->frames[0],$this->frames[1]);
         $send($room,'paint/clear',null,true);
         self::assertCount(1,iterator_to_array($this->db->picture($id)));
         self::assertSame([],iterator_to_array($this->db->picture('main')));
@@ -118,7 +129,7 @@ final class RoomsTest extends TestCase
         self::assertCount(2,iterator_to_array($this->db->picture($id)));
         $send($room,'room/settings',self::RULES,true);
         /** @var array{path:string} $denied */
-        $denied = end($frames);
+        $denied = $this->lastFrame();
         self::assertSame('text',$denied['path']);
     }
 }
