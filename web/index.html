@@ -17,14 +17,39 @@
     </form>
     <main id="paint-room" hidden>
         <section>
+            <nav aria-label="Rooms">
+                <label>Room <select id="rooms"></select></label>
+                <details><summary>Create a room</summary>
+                    <label>Name <input id="title" maxlength="80"></label>
+                    <label><input id="public" type="checkbox"> Public room</label>
+                    <button id="create">Create room</button>
+                </details>
+            </nav>
+            <output id="feedback" aria-live="polite"></output>
             <canvas id="paint-canvas" width="800" height="500" aria-label="Shared drawing canvas"></canvas>
             <div class="controls">
+                <label>Tool <select id="tool"></select></label>
+                <label>Color <input type="color" id="color"></label>
+                <select aria-label="My palette" id="palette" hidden></select>
                 <button id="redraw">Redraw</button>
                 <button id="clear">Clear</button>
                 <button id="logout">Sign out</button>
             </div>
+            <details id="settings" hidden><summary>Room administration</summary>
+                <label>Invite as <select id="invite-role"><option value="viewer">Viewer</option><option value="artist">Artist</option></select></label>
+                <button id="invite">Create single-use invitation</button>
+                <input id="link" aria-label="Invitation link" readonly hidden>
+                <fieldset><legend>Drawing rules</legend>
+                    <label><input type="checkbox" id="pencil"> Pencil</label>
+                    <label><input type="checkbox" id="brush"> Brush</label>
+                    <label><input type="checkbox" id="change"> Allow color changes</label>
+                    <label><input type="checkbox" id="exclusive"> Exclusive colors</label>
+                    <label>Colors per palette (0 for free choice) <input type="number" id="size" min="0" max="16" value="0"></label>
+                    <button id="save">Save rules</button>
+                </fieldset>
+            </details>
         </section>
-        <aside><h2>Users</h2><ul id="paint-member-list"></ul></aside>
+        <aside><h2>Users</h2><ul id="paint-member-list"></ul><section id="assigned" hidden><h2>Assigned colors</h2><div></div></section></aside>
     </main>
 </body>
 </html>

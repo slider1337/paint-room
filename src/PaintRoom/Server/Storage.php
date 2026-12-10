@@ -21,9 +21,38 @@ final readonly class Storage
         CREATE TABLE IF NOT EXISTS accounts (
             id INTEGER PRIMARY KEY, github_id INTEGER NOT NULL UNIQUE, name TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, title TEXT NOT NULL, owner INTEGER NOT NULL, public INTEGER NOT NULL, settings TEXT NOT NULL DEFAULT \'{}\');
+        INSERT OR IGNORE INTO rooms(id,title,owner,public) VALUES (\'main\',\'Main\',0,1);
+        CREATE TABLE IF NOT EXISTS artists (room TEXT NOT NULL, account INTEGER NOT NULL, role TEXT NOT NULL, color TEXT NOT NULL, palette TEXT NOT NULL, PRIMARY KEY(room,account));
+        CREATE TABLE IF NOT EXISTS invitations (digest TEXT PRIMARY KEY, room TEXT NOT NULL, role TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sessions (
             digest TEXT PRIMARY KEY, account INTEGER NOT NULL, expires INTEGER NOT NULL
         )');
+    }
+
+    /** @param list<int|string> $params */
+    public function query(string $sql, array $params = []): \PDOStatement
+    {
+        $statement = $this->db->prepare($sql);
+        $statement->execute($params);
+        return $statement;
+    }
+
+    /** @template T
+     * @param \Closure(): T $action
+     * @return T
+     */
+    public function write(\Closure $action): mixed
+    {
+        $this->db->exec('BEGIN IMMEDIATE');
+        try {
+            $result = $action();
+            $this->db->exec('COMMIT');
+            return $result;
+        } catch (\Throwable $error) {
+            $this->db->exec('ROLLBACK');
+            throw $error;
+        }
     }
 
     public function append(string $room, string $frame): void

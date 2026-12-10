@@ -7,21 +7,22 @@ namespace PaintRoom\Server;
 final readonly class Stroke
 {
     /**
+     * @param 'pencil'|'brush' $tool
      * @param array{x: float, y: float} $start
      * @param array{x: float, y: float} $end
      */
-    private function __construct(public array $start, public array $end)
+    private function __construct(public string $tool, public array $start, public array $end)
     {
     }
 
     public static function parse(mixed $data): ?self
     {
-        if (!is_array($data) || ($data['type'] ?? null) !== 'pencil') {
+        if (!is_array($data) || !in_array($data['type'] ?? null, ['pencil','brush'], true)) {
             return null;
         }
         $start = self::point($data['positionStart'] ?? null);
         $end = self::point($data['positionEnd'] ?? null);
-        return $start && $end ? new self($start, $end) : null;
+        return $start && $end ? new self($data['type'], $start, $end) : null;
     }
 
     /** @return array{x: float, y: float}|null */

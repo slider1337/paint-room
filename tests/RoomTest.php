@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 final class RoomTest extends TestCase
 {
     private Room $room;
+    private Storage $storage;
 
     /** @var array<int,string> */
     private array $names = [];
@@ -19,12 +20,13 @@ final class RoomTest extends TestCase
 
     protected function setUp(): void
     {
-        $this->room = new Room(new Storage(':memory:'));
+        $this->storage = new Storage(':memory:');
+        $this->room = new Room($this->storage);
     }
 
     private function send(int $id, string $frame): void
     {
-        $this->room->receive($id, $frame, $this->names[$id] ?? 'Unknown', function (string $reply) use ($id): void {
+        $this->room->receive($id, $frame, ['id' => $id, 'name' => $this->names[$id] ?? 'Unknown', 'superadmin' => $id === 2], function (string $reply) use ($id): void {
             $this->messages[$id][] = json_decode($reply, true, flags: JSON_THROW_ON_ERROR);
         });
     }
@@ -39,7 +41,7 @@ final class RoomTest extends TestCase
     private function stroke(int $x, string $name = 'Alice'): array
     {
         return ['path' => 'paint', 'data' => [
-            'username' => $name, 'type' => 'pencil',
+            'username' => $name, 'type' => 'pencil', 'color' => (new \PaintRoom\Server\Rooms($this->storage))->color('main',1),
             'positionStart' => ['x' => $x, 'y' => 3.5],
             'positionEnd' => ['x' => 42, 'y' => 0],
         ]];

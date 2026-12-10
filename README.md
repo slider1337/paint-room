@@ -1,12 +1,12 @@
 # Paint Room
 
-Draw together on a shared browser canvas. The PHP 8.5 WebSocket worker handles one stable room (`main`). A second HTTP process handles GitHub OAuth. Both use the same SQLite database. The site and login page are public.
+Draw together on a shared browser canvas. The PHP 8.5 WebSocket worker serves independent public and private rooms. A second HTTP process handles GitHub OAuth. Both use the same SQLite database. The site and login page are public.
 
 Google and Facebook sign-in are planned. The setup below configures the currently implemented GitHub login.
 
 ## Setup
 
-Register a GitHub OAuth App with homepage `https://paint-room.de` and callback `https://paint-room.de/auth/callback`. For a local instance, use an HTTPS reverse proxy and register its origin and callback separately. Forward `/auth/` to the HTTP service on 8081, and WebSocket upgrades on `/rooms/main/socket`, `/paintroom` and `/wss2/paintroom` to the worker on 8080. Keep both backend ports private.
+Register a GitHub OAuth App with homepage `https://paint-room.de` and callback `https://paint-room.de/auth/callback`. For a local instance, use an HTTPS reverse proxy and register its origin and callback separately. Forward `/auth/` to the HTTP service on 8081, and WebSocket upgrades on `/rooms/<id>/socket`, `/paintroom` and `/wss2/paintroom` to the worker on 8080. Keep both backend ports private.
 
 Configure these variables in the local Compose `.env` or, for automatic deployments, in `/opt/paint-room/auth.env` on the server (readable only by the deployment user):
 
@@ -26,6 +26,12 @@ bash deploy/start.sh
 ```
 
 The room worker commits each stroke before sending it to all clients. Joining reloads the committed picture, followed by live updates. Clear removes the current room's strokes. The named volume `paint-room_canvas` holds the drawing, local accounts and sessions across deployments. Removing the volume removes this data. The first upgrade from the in-memory version starts with an empty canvas.
+
+## Rooms and drawing
+
+After signing in, use the room selector to switch rooms or create one. New public rooms admit signed-in viewers. A private room requires an invitation. The creator and the configured superadmin can create single-use viewer or artist links. An artist invitation also promotes an existing viewer. The original main room keeps drawing access for signed-in accounts.
+
+Room administration controls pencil (5 px), brush (14 px), color changes, exclusive colors and fixed palette size (1–16, or 0 for free choice). Changing palette rules keeps active colors where possible, resolving existing duplicates in account order. Previously saved strokes keep their original appearance.
 
 ## Checks
 

@@ -1,6 +1,6 @@
 # Umsetzungsplan für Paint-Room
 
-Ausgangspunkt war ein PHP-Worker mit Teilnehmern und Zeichenstrichen im Speicher. Der Browser kennt den Stift und spielt Redraw lokal ab. Der Plan führt schrittweise von diesem Stand zu den Raumfunktionen aus der [AGENTS.md](../AGENTS.md). Etappe 1 ist umgesetzt. In Etappe 2 funktionieren Konten und Sitzungen mit GitHub. Die Anmeldung über Google und Facebook steht noch aus. Die Konfiguration für den Betrieb steht in der README.
+Ausgangspunkt war ein PHP-Worker mit Teilnehmern und Zeichenstrichen im Speicher. Der Browser kennt den Stift und spielt Redraw lokal ab. Der Plan führt schrittweise von diesem Stand zu den Raumfunktionen aus der [AGENTS.md](../AGENTS.md). Etappe 1 ist umgesetzt. In Etappe 2 funktionieren Konten und Sitzungen mit GitHub. Die Anmeldung über Google und Facebook steht noch aus. Etappen 3 und 4 sind implementiert. Die Konfiguration für den Betrieb steht in der README.
 
 ## 1. Raumzustand adressierbar und dauerhaft machen
 
@@ -48,8 +48,6 @@ Den aktuellen Bildstand für alle mit Lesezugriff als PNG exportieren. Zum Teile
 
 | Etappe | Zu klären |
 | --- | --- |
-| 3 | Dürfen Gäste öffentliche Räume ohne Login live ansehen? Wie wird ein Zuschauer zum Zeichner? |
-| 4 | Erste zusätzliche Werkzeuge und Farbstandard für neue Räume. Was passiert, wenn für eine exklusive Palette zu wenige freie Farben bleiben oder der Admin bestehende Paletten verkleinert? |
 | 5 | Wer darf Zwischenstände speichern oder als Grundlage für einen neuen Raum verwenden? Vorschlag für die Raumsteuerung: Sperren stoppt neue Beitritte, Pausieren unterbricht das Zeichnen bei weiterhin sichtbarem Bild. |
 
 ## Lieferung und Tests

@@ -7,6 +7,8 @@ services:
       target: worker
     restart: unless-stopped
     volumes: [canvas:/data]
+    environment:
+      PAINT_ADMIN_GITHUB_ID: "${PAINT_ADMIN_GITHUB_ID:-}"
     networks: [room]
     healthcheck:
       test: ["CMD", "php", "-r", "exit(@fsockopen('127.0.0.1', 8080) ? 0 : 1);"]

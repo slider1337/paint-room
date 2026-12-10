@@ -7,17 +7,23 @@ namespace PaintRoom\Server;
 use Closure;
 use JsonException;
 
+/** @phpstan-import-type Actor from Rooms */
 final class Room
 {
     /** @var array<int, array{name: string, send: Closure(string): void}> */
     private array $members = [];
 
+    private readonly Rooms $rooms;
+
     public function __construct(private readonly Storage $storage, private readonly string $roomId = 'main')
     {
+        $this->rooms = new Rooms($storage);
     }
 
-    /** @param Closure(string): void $send */
-    public function receive(int $id, string $frame, string $name, Closure $send): void
+    /** @param Closure(string): void $send
+     * @param Actor $actor
+     */
+    public function receive(int $id, string $frame, array $actor, Closure $send): void
     {
         try {
             $message = json_decode($frame, true, 8, JSON_THROW_ON_ERROR);
@@ -31,22 +37,72 @@ final class Room
 
         $path = $message['path'] ?? null;
         $data = $message['data'] ?? null;
-        if ($path === 'user/login') {
-            $this->login($id, $name, $send);
+        $role = $this->rooms->role($this->roomId,$actor);
+        if ($role === null) {
             return;
         }
-
-        if (!isset($this->members[$id])) {
+        try {
+            if ($path === 'user/login') {
+                $this->rooms->join($this->roomId,$actor);
+                $this->login($id, $actor['name'], $send);
+                return;
+            }
+            if (!isset($this->members[$id])) {
+                return;
+            }
+            if (is_string($path) && str_starts_with($path,'room/')) {
+                $options = is_array($data) ? $data : [];
+                switch ($path) {
+                    case 'room/list':
+                        $send(self::message($path,['rooms' => $this->rooms->visible($actor)]));
+                        break;
+                    case 'room/create':
+                        $target = $this->rooms->create($actor,is_string($options['title'] ?? null) ? $options['title'] : '',($options['public'] ?? false) === true);
+                        $send(self::message('room/open',['id' => $target]));
+                        break;
+                    case 'room/invite':
+                        $roleName = $options['role'] ?? null;
+                        $token = $this->rooms->invite($this->roomId,$actor,is_string($roleName) ? $roleName : '');
+                        $send(self::message($path,['token' => $token]));
+                        break;
+                    case 'room/redeem':
+                        $token = $options['token'] ?? null;
+                        $target = $this->rooms->redeem($actor,is_string($token) ? $token : '');
+                        $send(self::message('room/open',['id' => $target]));
+                        break;
+                    case 'room/settings':
+                        $this->rooms->configure($this->roomId,$actor,$data);
+                        $this->broadcast(null,self::message('room/refresh'));
+                        break;
+                    case 'room/color':
+                        $color = $options['color'] ?? null;
+                        $this->rooms->change($this->roomId,$actor,is_string($color) ? $color : '');
+                        $this->broadcast(null,self::message('room/refresh'));
+                        break;
+                    case 'room/state':
+                        $send(self::message($path,['role' => $role,'rules' => $this->rooms->rules($this->roomId),
+                            'palettes' => $this->rooms->palettes($this->roomId)]));
+                        break;
+                }
+                return;
+            }
+        } catch (\DomainException $error) {
+            $send(self::message('text',['text' => $error->getMessage()]));
             return;
         }
-
-        if ($path === 'paint/clear') {
+        if ($path === 'paint/clear' && $role === 'admin') {
             $this->storage->clear($this->roomId);
             $this->broadcast(null, self::message('paint/clear'));
-        } elseif ($path === 'paint' && ($stroke = Stroke::parse($data)) !== null) {
+        } elseif ($path === 'paint' && $role !== 'viewer' && ($stroke = Stroke::parse($data)) !== null) {
+            $color = $this->rooms->color($this->roomId,$actor['id']);
+            if (!$this->rooms->rules($this->roomId)[$stroke->tool] || !is_array($data)
+                || (array_key_exists('color',$data) && $data['color'] !== $color)) {
+                return;
+            }
             $paint = self::message('paint', [
                 'username' => $this->members[$id]['name'],
-                'type' => 'pencil',
+                'type' => $stroke->tool,
+                'color' => $color,
                 'positionStart' => $stroke->start,
                 'positionEnd' => $stroke->end,
             ]);
