@@ -5,9 +5,8 @@ const canvas = document.querySelector('canvas');
 const ctx = canvas.getContext('2d');
 const status = form.querySelector('output');
 const submit = form.querySelector('button');
-const endpoint = location.protocol === 'https:'
-    ? 'wss://' + location.host + '/wss2/paintroom'
-    : 'ws://' + location.hostname + ':8080/paintroom';
+const endpoint = new URL('/rooms/main/socket', location.href);
+endpoint.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 
 let socket;
 let previous;
@@ -83,28 +82,49 @@ function receive({path, data}) {
     }
 }
 
-form.onsubmit = event => {
-    event.preventDefault();
-    if (submit.disabled) return;
+async function enterRoom() {
     submit.disabled = true;
-    status.value = '';
-    const username = form.elements.username.value;
-    const login = () => socket.send(JSON.stringify({path: 'user/login', data: {username}}));
-    if (socket?.readyState === WebSocket.OPEN) {
-        login();
-        return;
-    }
-    socket = new WebSocket(endpoint);
-    socket.onopen = login;
-    socket.onmessage = event => receive(JSON.parse(event.data));
-    socket.onclose = () => {
-        stopReplay();
-        room.hidden = true;
-        form.hidden = false;
+    try {
+        const response = await fetch('/auth/session', {cache: 'no-store'});
+        if (!response.ok) throw new Error();
+        const account = await response.json();
+        if (!account) {
+            submit.textContent = 'Sign in with GitHub';
+            form.action = '/auth/login';
+            form.onsubmit = null;
+            submit.disabled = false;
+            return;
+        }
+        submit.textContent = 'Rejoin as ' + account.name;
+        form.onsubmit = event => { event.preventDefault(); enterRoom(); };
+        socket = new WebSocket(endpoint);
+        socket.onopen = () => socket.send(JSON.stringify({path: 'user/login'}));
+        socket.onmessage = event => receive(JSON.parse(event.data));
+        socket.onclose = () => {
+            stopReplay();
+            room.hidden = true;
+            form.hidden = false;
+            submit.disabled = false;
+            status.value = 'Connection closed. Please rejoin the room.';
+        };
+    } catch {
+        status.value = 'Unable to connect. Please try again.';
+        submit.textContent = 'Retry';
         submit.disabled = false;
-        status.value = 'Connection closed. Please rejoin the room.';
-    };
+        form.onsubmit = event => { event.preventDefault(); enterRoom(); };
+    }
+}
+
+document.querySelector('#logout').onclick = async () => {
+    try {
+        const response = await fetch('/auth/logout', {method: 'POST'});
+        if (!response.ok) throw new Error();
+        location.replace('/');
+    } catch {
+        window.alert('Sign out failed. Please try again.');
+    }
 };
+enterRoom();
 
 function point(event) {
     const rect = canvas.getBoundingClientRect();
@@ -129,7 +149,6 @@ canvas.onpointermove = event => {
     const stroke = {type: 'pencil', positionStart: previous, positionEnd: point(event)};
     socket.send(JSON.stringify({path: 'paint', data: stroke}));
     previous = stroke.positionEnd;
-    appendStroke(stroke);
 };
 
 redraw.onclick = () => {
@@ -160,6 +179,5 @@ redraw.onclick = () => {
 document.querySelector('#clear').onclick = () => {
     if (confirm('Do you really want to delete the picture?') && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify({path: 'paint/clear'}));
-        clear();
     }
 };

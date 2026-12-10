@@ -6,6 +6,7 @@
 !src/**
 !bin/
 !bin/start.php
+!bin/auth.php
 !deploy/
 !deploy/default.conf
 !web/

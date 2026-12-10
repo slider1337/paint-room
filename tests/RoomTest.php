@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use PaintRoom\Server\Room;
+use PaintRoom\Server\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -10,24 +11,28 @@ final class RoomTest extends TestCase
 {
     private Room $room;
 
+    /** @var array<int,string> */
+    private array $names = [];
+
     /** @var array<int, list<mixed>> */
     private array $messages = [];
 
     protected function setUp(): void
     {
-        $this->room = new Room();
+        $this->room = new Room(new Storage(':memory:'));
     }
 
     private function send(int $id, string $frame): void
     {
-        $this->room->receive($id, $frame, function (string $reply) use ($id): void {
+        $this->room->receive($id, $frame, $this->names[$id] ?? 'Unknown', function (string $reply) use ($id): void {
             $this->messages[$id][] = json_decode($reply, true, flags: JSON_THROW_ON_ERROR);
         });
     }
 
     private function login(int $id, string $name): void
     {
-        $this->send($id, json_encode(['path' => 'user/login', 'data' => ['username' => $name]], JSON_THROW_ON_ERROR));
+        $this->names[$id] = $name;
+        $this->send($id, '{"path":"user/login","data":{"username":"forged"}}');
     }
 
     /** @return array{path: string, data: array<string, mixed>} */
@@ -62,22 +67,22 @@ final class RoomTest extends TestCase
         self::assertSame(['path' => 'user/login', 'data' => ['username' => 'Alice']], $this->messages[3][0]);
     }
 
-    public function testInvalidAndDuplicateLoginsLeaveMembershipIntact(): void
+    public function testTwoTabsSharePresenceAndRepeatedLoginCannotReplaceMembership(): void
     {
         $this->login(1, 'Alice');
-        $this->messages = [];
-        foreach (['Alice', '', '<script>', "Bob\n", str_repeat('x', 65)] as $name) {
-            $this->login(2, $name);
-        }
-        $this->send(2, '{"path":"user/login","data":{"username":1}}');
-        $this->login(1, 'Bob');
-        $error = ['path' => 'text', 'data' => ['text' => 'This username is not valid!']];
-        self::assertSame([2 => array_fill(0, 6, $error), 1 => [$error]], $this->messages);
         $this->login(2, 'Bob');
-        self::assertCount(2, $this->messages[1]);
+        $this->messages = [];
+        $this->login(3, 'Alice');
+        self::assertArrayNotHasKey(2, $this->messages);
+        $this->login(3, 'Fake');
+        self::assertSame(['path' => 'text', 'data' => ['text' => 'Already joined.']], $this->messages[3][3]);
+        $this->room->leave(1);
+        self::assertArrayNotHasKey(2, $this->messages);
+        $this->room->leave(3);
+        self::assertSame(['path' => 'user/remove', 'data' => ['username' => 'Alice']], $this->messages[2][0]);
     }
 
-    public function testPaintIsAttributedByServerAndReplayedInOrderWithoutEcho(): void
+    public function testPaintIsAttributedByServerAndReplayedInCommitOrder(): void
     {
         $this->login(1, 'Alice');
         $this->login(2, 'Bob');
@@ -86,7 +91,8 @@ final class RoomTest extends TestCase
             $this->send(1, json_encode($this->stroke($x, 'Fake'), JSON_THROW_ON_ERROR));
         }
         $this->send(9, '{"path":"paint/clear"}');
-        self::assertSame([2 => [$this->stroke(1), $this->stroke(2)]], $this->messages);
+        self::assertSame([$this->stroke(1), $this->stroke(2)], $this->messages[2]);
+        self::assertSame($this->messages[2], $this->messages[1]);
         $this->login(3, 'Carol');
         self::assertSame([$this->stroke(1), $this->stroke(2)], array_slice($this->messages[3], 1, 2));
     }
@@ -98,7 +104,8 @@ final class RoomTest extends TestCase
         $this->send(1, json_encode($this->stroke(4), JSON_THROW_ON_ERROR));
         $this->messages = [];
         $this->send(2, '{"path":"paint/clear"}');
-        self::assertSame([1 => [['path' => 'paint/clear', 'data' => null]]], $this->messages);
+        self::assertSame([['path' => 'paint/clear', 'data' => null]], $this->messages[1]);
+        self::assertSame($this->messages[1], $this->messages[2]);
         $this->login(3, 'Carol');
         self::assertCount(4, $this->messages[3]);
     }

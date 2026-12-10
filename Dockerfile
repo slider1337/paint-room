@@ -5,10 +5,11 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 RUN composer install --no-dev --no-interaction --prefer-dist --no-scripts --no-autoloader
 COPY src/ src/
-COPY bin/start.php bin/start.php
+COPY bin/start.php bin/auth.php bin/
 RUN composer dump-autoload --no-dev --classmap-authoritative --no-scripts \
     && composer check-platform-reqs --no-dev \
-    && chown www-data:www-data bin
+    && mkdir -p /data && chown www-data:www-data bin /data
+RUN php -r 'new PDO("sqlite::memory:");'
 USER www-data
 EXPOSE 8080
 CMD ["php", "bin/start.php", "start"]
