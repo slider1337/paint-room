@@ -136,14 +136,14 @@ function receive({path, data}) {
             break;
         case 'user/add': {
             const item = document.createElement('li');
-            item.id = 'member-' + data.username;
+            item.id = 'member-' + data.account;
             item.textContent = data.username + (data.isMe ? ' (Me)' : '');
             users.append(item);
             send('room/state');
             break;
         }
         case 'user/remove':
-            document.getElementById('member-' + data.username)?.remove();
+            document.getElementById('member-' + data.account)?.remove();
             break;
         case 'paint':
             appendStroke(data);
@@ -161,10 +161,20 @@ async function enterRoom() {
         if (!response.ok) throw new Error();
         const account = await response.json();
         if (!account) {
-            submit.textContent = 'Sign in with GitHub';
-            form.action = '/auth/login';
-            form.onsubmit = null;
-            submit.disabled = false;
+            const providers = await fetch('/auth/providers', {cache: 'no-store'});
+            if (!providers.ok) throw new Error();
+            const labels = {google: 'Google', facebook: 'Facebook', github: 'GitHub'};
+            const enabled = await providers.json();
+            const links = Object.entries(labels).filter(([id]) => enabled.includes(id)).map(([id, label]) => {
+                const link = document.createElement('a');
+                link.href = id === 'github' ? '/auth/login' : '/auth/login/' + id;
+                link.textContent = 'Sign in with ' + label;
+                return link;
+            });
+            element('providers').replaceChildren(...links);
+            element('providers').hidden = false;
+            submit.hidden = true;
+            status.value = links.length ? '' : 'Sign-in is awaiting provider configuration.';
             return;
         }
         accountId = account.id;

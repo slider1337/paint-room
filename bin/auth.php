@@ -15,7 +15,7 @@ require dirname(__DIR__) . '/vendor/autoload.php';
  * @param array<string,string> $headers
  * @return array<string,mixed>
  */
-function githubRequest(string $url, array $form, array $headers): array
+function providerRequest(string $url, array $form, array $headers): array
 {
     $headers += ['Accept' => 'application/json', 'User-Agent' => 'Paint-Room'];
     if ($form !== []) {
@@ -38,7 +38,10 @@ $worker = new Worker('http://0.0.0.0:8081');
 $worker->onWorkerStart = static function (Worker $worker): void {
     $auth = new Auth(new Storage(getenv('PAINT_DB') ?: '/data/paint.sqlite'),
         getenv('PAINT_ORIGIN') ?: 'https://paint-room.de', getenv('PAINT_CLIENT_ID') ?: '',
-        getenv('PAINT_CLIENT_SECRET') ?: '', getenv('PAINT_ADMIN_GITHUB_ID') ?: '', githubRequest(...));
+        getenv('PAINT_CLIENT_SECRET') ?: '', getenv('PAINT_ADMIN_GITHUB_ID') ?: '', providerRequest(...), [
+            'google' => [getenv('PAINT_GOOGLE_CLIENT_ID') ?: '', getenv('PAINT_GOOGLE_CLIENT_SECRET') ?: ''],
+            'facebook' => [getenv('PAINT_FACEBOOK_APP_ID') ?: '', getenv('PAINT_FACEBOOK_APP_SECRET') ?: ''],
+        ]);
     $worker->onMessage = static function (TcpConnection $connection, Request $request) use ($auth): void {
         $connection->send($auth->handle($request)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer'));
     };

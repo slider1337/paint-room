@@ -10,7 +10,7 @@ use JsonException;
 /** @phpstan-import-type Actor from Rooms */
 final class Room
 {
-    /** @var array<int, array{name: string, send: Closure(string): void}> */
+    /** @var array<int, array{account: int, name: string, send: Closure(string): void}> */
     private array $members = [];
 
     private readonly Rooms $rooms;
@@ -44,7 +44,7 @@ final class Room
         try {
             if ($path === 'user/login') {
                 $this->rooms->join($this->roomId,$actor);
-                $this->login($id, $actor['name'], $send);
+                $this->login($id, $actor['id'], $actor['name'], $send);
                 return;
             }
             if (!isset($this->members[$id])) {
@@ -112,24 +112,24 @@ final class Room
     }
 
     /** @param Closure(string): void $send */
-    private function login(int $id, string $name, Closure $send): void
+    private function login(int $id, int $account, string $name, Closure $send): void
     {
         if (isset($this->members[$id])) {
             $send(self::message('text', ['text' => 'Already joined.']));
             return;
         }
 
-        $firstConnection = !in_array($name, array_column($this->members, 'name'), true);
-        $this->members[$id] = ['name' => $name, 'send' => $send];
+        $firstConnection = !in_array($account, array_column($this->members, 'account'), true);
+        $this->members[$id] = ['account' => $account, 'name' => $name, 'send' => $send];
         $send(self::message('user/login', ['username' => $name]));
         foreach ($this->storage->picture($this->roomId) as $paint) {
             $send($paint);
         }
         if ($firstConnection) {
-            $this->broadcast($id, self::message('user/add', ['username' => $name, 'isMe' => false]));
+            $this->broadcast($id, self::message('user/add', ['username' => $name, 'account' => $account, 'isMe' => false]));
         }
-        foreach (array_unique(array_column($this->members, 'name')) as $memberName) {
-            $send(self::message('user/add', ['username' => $memberName, 'isMe' => $name === $memberName]));
+        foreach (array_column($this->members, 'name', 'account') as $memberAccount => $memberName) {
+            $send(self::message('user/add', ['username' => $memberName, 'account' => $memberAccount, 'isMe' => $account === $memberAccount]));
         }
     }
 
@@ -139,9 +139,10 @@ final class Room
             return;
         }
         $name = $this->members[$id]['name'];
+        $account = $this->members[$id]['account'];
         unset($this->members[$id]);
-        if (!in_array($name, array_column($this->members, 'name'), true)) {
-            $this->broadcast($id, self::message('user/remove', ['username' => $name]));
+        if (!in_array($account, array_column($this->members, 'account'), true)) {
+            $this->broadcast($id, self::message('user/remove', ['username' => $name, 'account' => $account]));
         }
     }
 
