@@ -1,6 +1,6 @@
 # Umsetzungsplan für Paint-Room
 
-Ausgangspunkt war ein PHP-Worker mit Teilnehmern und Zeichenstrichen im Speicher. Der Browser kennt den Stift und spielt Redraw lokal ab. Der Plan führt schrittweise von diesem Stand zu den Raumfunktionen aus der [AGENTS.md](../AGENTS.md). Etappen 1 und 2 sind implementiert. Die Konfiguration für den Betrieb steht in der README.
+Ausgangspunkt war ein PHP-Worker mit Teilnehmern und Zeichenstrichen im Speicher. Der Browser kennt den Stift und spielt Redraw lokal ab. Der Plan führt schrittweise von diesem Stand zu den Raumfunktionen aus der [AGENTS.md](../AGENTS.md). Etappe 1 ist umgesetzt. In Etappe 2 funktionieren Konten und Sitzungen mit GitHub. Die Anmeldung über Google und Facebook steht noch aus. Die Konfiguration für den Betrieb steht in der README.
 
 ## 1. Raumzustand adressierbar und dauerhaft machen
 
@@ -10,9 +10,9 @@ Den bestehenden Zeichenraum als ersten Raum mit stabiler ID führen. Raumzustand
 
 ## 2. Social Login und verlässliche Nutzeridentitäten
 
-Einen ersten Login-Anbieter anbinden. Externe Identitäten stabil einem lokalen Konto zuordnen. HTTP-Anfragen und WebSocket-Verbindungen derselben Sitzung zuordnen, damit Raumrechte später auf beiden Wegen gelten. Den ersten Superadmin gezielt einem Konto zuweisen.
+Google und Facebook als Anmeldeoptionen auf der Startseite anbieten. Externe Identitäten stabil einem lokalen Konto zuordnen. HTTP-Anfragen und WebSocket-Verbindungen derselben Sitzung zuordnen, damit Raumrechte später auf beiden Wegen gelten. Den ersten Superadmin gezielt einem Konto zuweisen.
 
-**Abnahme.** Wiederholte Anmeldung führt zum selben Konto, auch bei geändertem Anzeigenamen. Nach der Abmeldung kann eine bestehende Verbindung keine geschützte Aktion mehr ausführen.
+**Abnahme.** Der Beitritt zum Zeichenraum gelingt sowohl mit einem Google-Konto als auch mit einem Facebook-Konto. Die wiederholte Anmeldung beim jeweiligen Anbieter führt zum selben lokalen Konto, auch bei geändertem Anzeigenamen. Nach der Abmeldung kann eine bestehende Verbindung keine geschützte Aktion mehr ausführen.
 
 ## 3. Räume, Einladungen und Live-Zuschauer
 

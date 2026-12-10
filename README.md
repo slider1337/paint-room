@@ -2,6 +2,8 @@
 
 Draw together on a shared browser canvas. The PHP 8.5 WebSocket worker handles one stable room (`main`). A second HTTP process handles GitHub OAuth. Both use the same SQLite database. The site and login page are public.
 
+Google and Facebook sign-in are planned. The setup below configures the currently implemented GitHub login.
+
 ## Setup
 
 Register a GitHub OAuth App with homepage `https://paint-room.de` and callback `https://paint-room.de/auth/callback`. For a local instance, use an HTTPS reverse proxy and register its origin and callback separately. Forward `/auth/` to the HTTP service on 8081, and WebSocket upgrades on `/rooms/main/socket`, `/paintroom` and `/wss2/paintroom` to the worker on 8080. Keep both backend ports private.
