@@ -73,7 +73,7 @@ final readonly class Storage
         });
     }
 
-    /** @param list<int|string> $params */
+    /** @param list<int|string|null> $params */
     public function query(string $sql, array $params = []): \PDOStatement
     {
         $statement = $this->db->prepare($sql);

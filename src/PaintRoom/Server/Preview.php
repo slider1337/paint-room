@@ -12,7 +12,7 @@ final readonly class Preview
     {
         $cache = $this->storage->query('SELECT image FROM previews WHERE room=? AND created>?',[$room,time()-60])->fetchColumn();
         if (is_string($cache)) {
-            return $cache;
+            return base64_decode($cache);
         }
         $lines = [];
         foreach ($this->storage->picture($room) as $frame) {
@@ -42,24 +42,54 @@ final readonly class Preview
             }
             $segments = $s['type']==='shape' ? [[$x,$y,$u,$y],[$u,$y,$u,$v],[$u,$v,$x,$v],[$x,$v,$x,$y]] : [[$x,$y,$u,$v]];
             foreach ($segments as $segment) {
-                $lines[$key][] = [...$segment,$width,htmlspecialchars($s['color'],ENT_QUOTES)];
+                $lines[$key][] = [...$segment,$width,$s['color']];
             }
         }
-        $xs = $ys = [];
-        $body = '';
+        $minX = $minY = INF;
+        $maxX = $maxY = -INF;
         foreach ($lines as $segments) {
-            foreach ($segments as [$x,$y,$u,$v,$w,$color]) {
-                array_push($xs,$x,$u);
-                array_push($ys,$y,$v);
-                $body .= "<path d='M$x $y L$u $v' stroke='$color' stroke-width='$w' stroke-linecap='round'/>";
+            foreach ($segments as [$x,$y,$u,$v]) {
+                $minX = min($minX,$x,$u);
+                $minY = min($minY,$y,$v);
+                $maxX = max($maxX,$x,$u);
+                $maxY = max($maxY,$y,$v);
             }
         }
-        $box = '0 0 1600 1000';
-        if ($xs !== [] && $ys !== []) {
-            $box = implode(' ',[min($xs)-32,min($ys)-32,max($xs)-min($xs)+64,max($ys)-min($ys)+64]);
+        $canvas = imagecreatetruecolor(640,400);
+        if ($canvas === false) {
+            throw new \RuntimeException('Vorschau konnte nicht erstellt werden.');
         }
-        $image = "<svg xmlns='http://www.w3.org/2000/svg' width='640' height='400' viewBox='$box'>$body</svg>";
-        $this->storage->query('INSERT OR REPLACE INTO previews VALUES(?,?,?)',[$room,time(),$image]);
+        imagefill($canvas,0,0,0xfffdf8);
+        if ($lines !== []) {
+            $scale = min(640/($maxX-$minX+64),400/($maxY-$minY+64));
+            $centerX = ($minX+$maxX)/2;
+            $centerY = ($minY+$maxY)/2;
+            foreach ($lines as $segments) {
+                foreach ($segments as [$x,$y,$u,$v,$w,$hex]) {
+                    $a = (int)round(320+($x-$centerX)*$scale);
+                    $b = (int)round(200+($y-$centerY)*$scale);
+                    $c = (int)round(320+($u-$centerX)*$scale);
+                    $d = (int)round(200+($v-$centerY)*$scale);
+                    $width = max(1,(int)round($w*$scale));
+                    $color = (int)hexdec(ltrim($hex,'#'));
+                    imagesetthickness($canvas,$width);
+                    imageline($canvas,$a,$b,$c,$d,$color);
+                    imagefilledellipse($canvas,$a,$b,$width,$width,$color);
+                    imagefilledellipse($canvas,$c,$d,$width,$width,$color);
+                }
+            }
+        }
+        ob_start();
+        try {
+            imagewebp($canvas,null,82);
+            $image = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+        if (!is_string($image) || $image==='') {
+            throw new \RuntimeException('WebP-Vorschau konnte nicht gespeichert werden.');
+        }
+        $this->storage->query('INSERT OR REPLACE INTO previews VALUES(?,?,?)',[$room,time(),base64_encode($image)]);
         return $image;
     }
 

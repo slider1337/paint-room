@@ -147,8 +147,9 @@ final class EntryTest extends TestCase
                 'type'=>$type,'color'=>$i===1?'#112233':'#aabbcc','positionStart'=>['x'=>1,'y'=>2],'positionEnd'=>['x'=>30,'y'=>50]]],JSON_THROW_ON_ERROR));
         }
         $image=$preview->image('main');
-        self::assertStringContainsString('#112233',$image);
-        self::assertStringNotContainsString('#aabbcc',$image);
+        self::assertSame('WEBP',substr($image,8,4));
+        self::assertNotSame($preview->image('empty'),$image);
+        self::assertSame([640,400],array_slice(getimagesizefromstring($image) ?: [],0,2));
         self::assertSame($image,$preview->image('main'));
     }
 }

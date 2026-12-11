@@ -69,7 +69,7 @@ final readonly class Auth
             if ($rooms->liveTitle($match[1])===null && ($actor===null || $rooms->role($match[1],$actor)===null)) {
                 return new Response(404);
             }
-            return new Response(200,['Content-Type'=>'image/svg+xml'],(new Preview($this->storage))->image($match[1]));
+            return new Response(200,['Content-Type'=>'image/webp'],(new Preview($this->storage))->image($match[1]));
         }
         if (str_starts_with($path,'/auth/email/') && $request->method()==='POST' && $this->email !== null) {
             if ($request->header('origin') !== $this->origin) {
@@ -170,7 +170,7 @@ final readonly class Auth
             return self::cookie(new Response(303,['Location'=>'/#confirm-facebook']),self::FLOW,'',0);
         }
         $verified = $provider === 'google' && ($user['email_verified'] ?? false) === true && is_string($email) && filter_var($email,FILTER_VALIDATE_EMAIL);
-        $token = $this->storage->signInWithProvider($provider, $subject, $name,$verified && is_string($email) ? $email : null);
+        $token = $this->storage->signInWithProvider($provider, $subject, $name,$verified ? $email : null);
         $this->storage->logout($session);
         $redirect = self::cookie(new Response(303, ['Location' => '/']), self::FLOW, '', 0);
         return self::cookie($redirect, self::SESSION, $token, 86400);
