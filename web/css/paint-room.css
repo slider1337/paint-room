@@ -67,3 +67,6 @@ summary { padding-block: var(--pr-space-3); font-weight: 600; cursor: pointer; }
 #pen::backdrop {background:rgb(30 27 24 / 8%)} #extras {margin:auto 8px 88px auto}
 #pen .swatch-choice .swatch {width:44px;height:44px} #participants {max-width:calc(100vw - 20px)}
 }
+
+#feedback { pointer-events:none }
+@media (max-width:599px) { #feedback:not(:empty) { bottom:calc(90px + env(safe-area-inset-bottom)) } }
