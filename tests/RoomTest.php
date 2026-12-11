@@ -116,6 +116,30 @@ final class RoomTest extends TestCase
         self::assertCount(4, $this->messages[3]);
     }
 
+    public function testCursorAndHistoryAreRoomAndAccountScoped(): void
+    {
+        $this->login(1,'Alice');
+        $this->login(2,'Bob');
+        $this->messages = [];
+        $this->send(1,'{"path":"cursor","data":{"x":120,"y":80,"account":2}}');
+        self::assertSame(['path'=>'cursor','data'=>['x'=>120,'y'=>80,'account'=>1]],$this->messages[2][0]);
+        self::assertArrayNotHasKey(1,$this->messages);
+        $stroke = $this->stroke(4);
+        $stroke['data'] += ['gesture'=>'first','width'=>8];
+        $this->send(1,json_encode($stroke,JSON_THROW_ON_ERROR));
+        $this->send(2,'{"path":"paint/undo"}');
+        self::assertCount(1,iterator_to_array($this->storage->picture('main')));
+        $this->send(1,'{"path":"paint/undo"}');
+        self::assertSame([],iterator_to_array($this->storage->picture('main')));
+        $this->send(1,'{"path":"paint/redo"}');
+        self::assertCount(1,iterator_to_array($this->storage->picture('main')));
+        $this->send(1,'{"path":"paint/undo"}');
+        $stroke['data']['gesture']='second';
+        $this->send(1,json_encode($stroke,JSON_THROW_ON_ERROR));
+        $this->send(1,'{"path":"paint/redo"}');
+        self::assertCount(1,iterator_to_array($this->storage->picture('main')));
+    }
+
     /** @return iterable<array{string}> */
     public static function invalidFrames(): iterable
     {

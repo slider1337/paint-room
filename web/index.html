@@ -20,12 +20,15 @@
         <nav id="providers" aria-label="Anmelden" hidden></nav>
         <output role="alert"></output>
     </form>
-    <main id="paint-room" hidden>
-        <section>
-            <nav class="room-controls" aria-label="Räume">
-                <label>Raum <select id="rooms"></select></label>
-                <button class="primary" popovertarget="create-panel">Neuer Raum</button>
-                <section id="create-panel" class="popover" popover aria-labelledby="create-heading">
+<main id="paint-room" hidden><header class="room-bar"><button class="brand" popovertarget="directory"><img src="/brand/wordmark.svg" alt="Zur Raumübersicht"></button><button id="back" class="icon-button" aria-label="Zur Raumübersicht" title="Zur Raumübersicht" popovertarget="directory"><img src="/design/icons/chevron-links.svg" alt=""></button><div class="room-heading"><strong id="room-name"></strong> <span class="pill" id="visibility"></span><small id="meta"></small></div><button id="people" popovertarget="participants" aria-label="Teilnehmerliste öffnen"><span id="avatars"></span><span id="count"></span></button><button class="primary" id="invite-open" popovertarget="invitation"><img src="/design/icons/einladen.svg" alt=""><span>Einladen</span></button><button id="menu" class="icon-button" aria-label="Weitere Raumaktionen" title="Weitere Raumaktionen" popovertarget="actions"><img src="/design/icons/mehr.svg" alt=""></button></header>
+<section id="table" aria-label="Zeichentisch"><canvas id="paint-canvas" width="1600" height="1000" aria-label="Leinwand – hier zeichnen"></canvas><div id="cursors"></div><small id="hint">Ausschnitt · 2 Finger zum Verschieben</small></section>
+<nav id="toolbar" aria-label="Werkzeuge"><button id="tool-pen" class="icon-button" aria-label="Stift" title="Stift" data-tool="tool-pen" aria-pressed="false"><img src="/design/icons/stift.svg" alt=""></button><button id="tool-erase" class="icon-button" aria-label="Radierer" title="Radierer" data-tool="tool-erase" aria-pressed="false"><img src="/design/icons/radierer.svg" alt=""></button><button id="tool-line" class="icon-button" aria-label="Linie" title="Linie" data-tool="tool-line" aria-pressed="false"><img src="/design/icons/linie.svg" alt=""></button><button id="tool-shape" class="icon-button" aria-label="Formen" title="Formen" data-tool="tool-shape" aria-pressed="false"><img src="/design/icons/formen.svg" alt=""></button><button id="undo" class="icon-button" aria-label="Rückgängig" title="Rückgängig" ><img src="/design/icons/rueckgaengig.svg" alt=""></button><button id="redo" class="icon-button" aria-label="Wiederholen" title="Wiederholen" ><img src="/design/icons/wiederholen.svg" alt=""></button><button id="ink" aria-label="Farbe und Strichstärke" popovertarget="pen"><i></i></button><button id="more-tools" class="icon-button" aria-label="Weitere Werkzeuge" title="Weitere Werkzeuge" popovertarget="extras"><img src="/design/icons/werkzeuge.svg" alt=""></button></nav>
+<div id="zoom"><button id="minus" aria-label="Verkleinern">−</button><output>100 %</output><button id="plus" aria-label="Vergrößern">+</button></div>
+<section class="popover" id="extras" popover aria-label="Weitere Werkzeuge"></section>
+<section class="popover" id="pen" popover aria-labelledby="pen-title"><div class="dialog-heading"><h2 id="pen-title">Stift</h2><button popovertarget="pen" popovertargetaction="hide">Fertig</button></div><strong id="ink-name"></strong><fieldset id="palette"><legend>Deine Farben</legend><div class="swatches" role="radiogroup" aria-label="Deine Farben"></div></fieldset><fieldset><legend>Strichstärke</legend><div id="widths"></div></fieldset><svg class="sample" viewBox="0 0 220 42" aria-label="Strichprobe"><path d="M12 25 Q55 2 105 22 T208 18" fill="none" stroke-linecap="round"/></svg><section id="assigned"><h3>Vergeben an andere</h3><div></div></section><small id="rule"></small></section>
+<aside id="participants" class="popover" popover><h2>Im Raum</h2><ul id="paint-member-list"></ul><p id="viewer-count"></p><small id="sharing"></small></aside>
+<section id="actions" class="popover" popover aria-label="Raumaktionen"><button id="settings-open" popovertarget="settings">Raumverwaltung</button><button id="clear" class="danger-outline">Leinwand leeren …</button><button popovertarget="directory">Zur Raumübersicht</button><button id="logout">Abmelden</button></section>
+<section id="directory" class="popover" popover><h2>Räume</h2><label>Raum <select id="rooms"></select></label><button class="primary" popovertarget="create-panel">Neuer Raum</button></section><section id="create-panel" class="popover" popover aria-labelledby="create-heading">
                     <h2 id="create-heading">Neuer Raum</h2>
                     <label>Name des neuen Raums <input id="title" maxlength="80"></label>
                     <fieldset><legend>Sichtbarkeit</legend>
@@ -34,19 +37,18 @@
                     </fieldset>
                     <button class="primary" id="create">Raum anlegen</button>
                 </section>
-                <button id="logout">Abmelden</button>
-            </nav>
-            <output id="feedback" class="toast" role="status"></output>
-            <canvas id="paint-canvas" width="800" height="500" aria-label="Leinwand – hier zeichnen"></canvas>
-            <div class="controls">
-                <label>Werkzeuge <select id="tool"></select></label>
-                <label id="free-color">Farbe <input type="color" id="color"></label>
-                <fieldset id="palette" hidden><legend>Deine Farben</legend><div class="swatches" role="radiogroup" aria-label="Deine Farben"></div></fieldset>
-                <button id="redraw" disabled>Erneut abspielen</button>
-                <button id="clear" class="danger-outline" hidden>Leinwand leeren …</button>
-            </div>
-            <details id="settings" class="card" hidden><summary>Raumverwaltung</summary>
-                <fieldset><legend>Einladen</legend>
+
+<section id="settings" class="popover" popover aria-label="Raumverwaltung"><fieldset><legend>Werkzeuge und Farbregeln</legend>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="pencil" disabled> Stift</label>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="brush"> Pinsel</label>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="line"> Linie</label>
+<label class="switch-row"><input type="checkbox" role="switch" id="shape"> Formen</label>
+<label class="switch-row"><input type="checkbox" role="switch" id="eraser"> Radierer</label>
+<label class="switch-row"><input type="checkbox" role="switch" id="change"> Farbwechsel erlauben</label>
+                    <label class="switch-row"><input type="checkbox" role="switch" id="exclusive"> Farben je Person eindeutig</label>
+                    <label>Farben pro Person (0 für freie Wahl) <input type="number" id="size" min="0" max="6" value="0"></label>
+                    <button class="primary" id="save">Einstellungen speichern</button>
+                </fieldset></section><section id="invitation" class="popover" popover><fieldset><legend>Einladen</legend>
                     <div class="segments">
                         <label><input type="radio" name="invite-role" value="viewer" checked>Zum Zuschauen</label>
                         <label><input type="radio" name="invite-role" value="artist">Zum Mitzeichnen</label>
@@ -54,18 +56,8 @@
                     <button id="invite">Einmal-Link erstellen</button>
                     <input id="link" aria-label="Einladungslink" readonly hidden>
                 </fieldset>
-                <fieldset><legend>Werkzeuge und Farbregeln</legend>
-                    <label class="switch-row"><input type="checkbox" role="switch" id="pencil"> Stift</label>
-                    <label class="switch-row"><input type="checkbox" role="switch" id="brush"> Pinsel</label>
-                    <label class="switch-row"><input type="checkbox" role="switch" id="change"> Farbwechsel erlauben</label>
-                    <label class="switch-row"><input type="checkbox" role="switch" id="exclusive"> Farben je Person eindeutig</label>
-                    <label>Farben pro Person (0 für freie Wahl) <input type="number" id="size" min="0" max="16" value="0"></label>
-                    <button class="primary" id="save">Einstellungen speichern</button>
-                </fieldset>
-            </details>
-        </section>
-        <aside class="card"><h2>Im Raum</h2><ul id="paint-member-list"></ul><section id="assigned" hidden><h2>Farbverteilung</h2><div></div></section></aside>
-    </main>
+                </section>
+<output id="feedback" class="toast" role="status"></output></main>
     <dialog id="clear-dialog" class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="clear-title" aria-describedby="clear-description">
         <form method="dialog">
             <div class="dialog-heading"><h2 id="clear-title">Leinwand leeren?</h2>

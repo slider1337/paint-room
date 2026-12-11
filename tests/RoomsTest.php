@@ -16,7 +16,7 @@ final class RoomsTest extends TestCase
     private const OWNER = ['id'=>1,'name'=>'Owner','superadmin'=>false];
     private const GUEST = ['id'=>2,'name'=>'Guest','superadmin'=>false];
     private const ADMIN = ['id'=>3,'name'=>'Global','superadmin'=>true];
-    private const RULES = ['pencil'=>false,'brush'=>true,'change'=>true,'exclusive'=>true,'size'=>3];
+    private const RULES = ['pencil'=>true,'brush'=>true,'change'=>true,'exclusive'=>true,'size'=>3];
 
     protected function setUp(): void
     {
@@ -52,9 +52,12 @@ final class RoomsTest extends TestCase
         $id = $this->rooms->create(self::OWNER,'Palette',true);
         $this->rooms->join($id,self::OWNER);
         $this->rooms->join($id,self::ADMIN);
-        $this->rooms->change($id,self::OWNER,'#123456');
-        $this->rooms->change($id,self::ADMIN,'#123456');
+        $this->rooms->configure($id,self::OWNER,array_replace(self::RULES,['exclusive'=>false,'size'=>0]));
+        $this->rooms->change($id,self::OWNER,'#2e9e4f');
+        $this->rooms->change($id,self::ADMIN,'#2e9e4f');
         $this->rooms->configure($id,self::OWNER,self::RULES);
+        $this->rooms->join($id,self::GUEST);
+        $this->rooms->redeem(self::GUEST,$this->rooms->invite($id,self::OWNER,'artist'));
         $this->rooms->join($id,self::GUEST);
         $all = [];
         foreach ($this->rooms->palettes($id) as $row) {
@@ -69,11 +72,41 @@ final class RoomsTest extends TestCase
         }
         self::assertCount(9,array_unique($all));
         $this->rooms->join($id,self::OWNER);
-        self::assertSame('#123456',$this->rooms->color($id,1));
+        self::assertSame('#2e9e4f',$this->rooms->color($id,1));
         $this->rooms->configure($id,self::OWNER,array_replace(self::RULES,['size'=>1,'change'=>false]));
-        self::assertSame('#123456',$this->rooms->color($id,1));
+        self::assertSame('#2e9e4f',$this->rooms->color($id,1));
         $this->expectException(DomainException::class);
-        $this->rooms->change($id,self::OWNER,'#123456');
+        $this->rooms->change($id,self::OWNER,'#2e9e4f');
+    }
+
+    public function testPaletteExhaustionAndRejoining(): void
+    {
+        $online = [];
+        for ($id=1; $id<=5; $id++) {
+            $this->rooms->join('main',['id'=>$id,'name'=>'Artist','superadmin'=>false],$online);
+            $online[] = $id;
+        }
+        self::assertSame($this->rooms->color('main',1),$this->rooms->color('main',5));
+        $this->rooms->depart('main',2);
+        $sixth = ['id'=>6,'name'=>'New','superadmin'=>false];
+        $this->rooms->join('main',$sixth,[1,3,4,5]);
+        self::assertSame('',$this->rooms->color('main',2));
+        $this->rooms->join('main',self::GUEST,[1,3,4,5,6]);
+        self::assertContains($this->rooms->color('main',2),Rooms::COLORS);
+    }
+
+    public function testMigrationRetainsAvailableColorsAndPersistsReplacements(): void
+    {
+        $this->rooms->join('main',self::OWNER);
+        $this->rooms->join('main',self::GUEST);
+        $this->db->query("UPDATE artists SET color='#123456',palette='[]' WHERE account=1");
+        $original = $this->rooms->color('main',2);
+        $this->rooms->migratePalette('main');
+        $replacement = $this->rooms->color('main',1);
+        self::assertContains($replacement,Rooms::COLORS);
+        self::assertSame($original,$this->rooms->color('main',2));
+        $this->rooms->join('main',self::OWNER);
+        self::assertSame($replacement,$this->rooms->color('main',1));
     }
 
     /** @return array<string,mixed> */
@@ -112,7 +145,7 @@ final class RoomsTest extends TestCase
         $send($room,'room/settings',self::RULES);
         $brush = ['type'=>'brush','positionStart'=>['x'=>0,'y'=>0],'positionEnd'=>['x'=>1,'y'=>1]];
         $send($room,'paint',$brush,true);
-        $send($room,'paint',array_replace($brush,['type'=>'pencil']));
+        $send($room,'paint',array_replace($brush,['type'=>'text']));
         $send($room,'paint',$brush + ['color'=>'invalid']);
         self::assertSame([],iterator_to_array($this->db->picture($id)));
         $this->frames = [];

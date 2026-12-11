@@ -58,153 +58,205 @@ function notify(message) {
     toastTimer = setTimeout(() => { output.value = ''; }, 6000);
 }
 
-function updateRoom({role, rules, palettes}) {
-    canDraw = role !== 'viewer' && (rules.pencil || rules.brush);
-    const tool = element('tool');
-    const selected = tool.value;
-    tool.replaceChildren(...['pencil','brush'].filter(key => rules[key]).map(key => new Option(key === 'pencil' ? 'Stift' : 'Pinsel', key)));
-    if (rules[selected]) tool.value = selected;
-    tool.disabled = !canDraw;
-    element('clear').hidden = element('settings').hidden = role !== 'admin';
-    for (const key of ['pencil','brush','change','exclusive']) element(key).checked = rules[key];
-    element('size').value = rules.size;
-    const me = palettes.find(person => person.account === accountId);
-    if (!me) return;
-    element('color').value = me.color;
-    element('color').disabled = !canDraw || !rules.change || rules.size > 0;
-    const palette = element('palette');
-    palette.hidden = rules.size === 0;
-    palette.disabled = !canDraw || !rules.change;
-    element('free-color').hidden = !palette.hidden;
-    const group = palette.querySelector('.swatches');
-    const focused = group.contains(document.activeElement) ? document.activeElement.value : null;
-    group.replaceChildren(...JSON.parse(me.palette).map(color => colorChoice(color, me.color)));
-    if (focused) Array.from(group.querySelectorAll('input')).find(input => input.value === focused)?.focus();
-    for (const person of palettes) {
-        const avatar = element('member-' + person.account)?.querySelector('.avatar');
-        avatar?.style.setProperty('--member-color', person.color);
-    }
-    element('assigned').hidden = rules.size === 0;
-    element('assigned').querySelector('div').replaceChildren(...palettes.map(person => {
-        const row = document.createElement('p');
-        row.className = 'person-colors';
-        const current = colorNames.get(person.color.toLowerCase()) ?? person.color;
-        row.append(person.name + ' · ' + current);
-        for (const color of JSON.parse(person.palette)) row.append(swatch(color, color === person.color));
+const mobile = matchMedia('(max-width:599px)');
+const tools = {pencil:'tool-pen', eraser:'tool-erase', line:'tool-line', shape:'tool-shape'};
+let activeTool = 'pencil';
+let width = 8;
+let currentColor;
+let state;
+let saved = 0;
+const online = new Map();
+const cursors = new Map();
+const picture = [];
+const pending = [];
+let socket;
+let zoom = 1;
+let pan = {x:0,y:0};
+const touches = new Map();
+let gesture;
+let pinch;
+let lastCursor = 0;
+endpoint.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+
+function avatar(person) {
+    const node = document.createElement('span');
+    node.className = 'avatar';
+    node.style.setProperty('--member-color',person.color);
+    node.textContent = person.name.trim().split(/\s+/u).slice(0,2).map(word => Array.from(word)[0]).join('').toUpperCase();
+    return node;
+}
+
+function presence() {
+    if (!state) return;
+    const people = state.palettes.filter(p => online.has(p.account));
+    const artists = people.filter(p => p.role !== 'viewer');
+    const viewers = people.length - artists.length;
+    element('avatars').replaceChildren(...artists.slice(0,4).map(avatar));
+    element('count').textContent = artists.length + ' zeichnen';
+    element('viewer-count').textContent = viewers + ' schauen zu';
+    element('meta').textContent = viewers + ' schauen live zu' + (saved ? ' · automatisch gespeichert vor ' + Math.floor((Date.now()-saved)/1000) + ' s' : '');
+    users.replaceChildren(...artists.map(person => {
+        const row = document.createElement('li');
+        row.append(avatar(person), person.name + (person.account === accountId ? ' (Du)' : ''));
+        const badge = document.createElement('span');
+        badge.className = 'pill';
+        badge.textContent = person.role === 'admin' ? 'Raumadmin' : 'Zeichner';
+        row.append(badge, cursors.has(person.account) ? 'zeichnet gerade' : 'bereit');
+        for (const color of JSON.parse(person.palette)) row.append(swatch(color,color === person.color));
+        row.append(colorNames.get(person.color) ?? '');
         return row;
     }));
 }
-endpoint.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
 
-let socket;
-let previous;
-const picture = [];
-const redraw = document.querySelector('#redraw');
-let replayFrame = null;
-redraw.disabled = true;
-
-function appendStroke(stroke) {
-    picture.push(stroke);
-    redraw.disabled = false;
-    if (replayFrame === null) draw(stroke);
+function preview() {
+    document.body.style.setProperty('--ink',currentColor);
+    document.body.style.setProperty('--dot',Math.max(3,width/2)+'px');
+    element('ink-name').textContent = (colorNames.get(currentColor) ?? '')+' · '+width+' px';
+    const sample = document.querySelector('.sample path');
+    sample.setAttribute('stroke',currentColor);
+    sample.setAttribute('stroke-width',width);
 }
 
-function stopReplay() {
-    if (replayFrame !== null) cancelAnimationFrame(replayFrame);
-    replayFrame = null;
-    redraw.textContent = 'Erneut abspielen';
+function selectTool(tool, toggle = false) {
+    const same = activeTool === tool;
+    activeTool = tool;
+    for (const [key,id] of Object.entries(tools)) {
+        element(id).setAttribute('aria-pressed',String(tool === key));
+    }
+    element('pen-title').textContent = element(tools[tool]).title;
+    if (toggle && tool !== 'eraser') element('pen').togglePopover(!same || !element('pen').matches(':popover-open'));
 }
 
-function finishReplay() {
-    stopReplay();
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    picture.forEach(draw);
+function updateRoom(data) {
+    state = data;
+    const {role,rules,palettes} = state;
+    canDraw = role !== 'viewer';
+    for (const [key,id] of Object.entries(tools)) {
+        element(id).hidden = rules[key] === false;
+        element(id).disabled = !canDraw;
+    }
+    element('toolbar').hidden = !canDraw;
+    for (const id of ['clear','settings-open','invite-open']) element(id).hidden = role !== 'admin';
+    for (const key of ['pencil','brush','change','exclusive','line','shape','eraser']) element(key).checked = rules[key] ?? true;
+    element('size').value = rules.size;
+    element('size').max = rules.exclusive ? 3 : 6;
+    if (rules[activeTool] === false) selectTool('pencil');
+    const me = palettes.find(p => p.account === accountId);
+    if (me && canDraw) {
+        currentColor = me.color.toLowerCase();
+        const occupied = palettes.filter(p => p.account !== accountId && p.role !== 'viewer').map(p => p.color);
+        const colors = rules.size ? JSON.parse(me.palette) : [...colorNames.keys()].filter(c => !rules.exclusive || c === currentColor || !occupied.includes(c));
+        const group = element('palette').querySelector('.swatches');
+        const focused = group.contains(document.activeElement) && document.activeElement.value;
+        group.replaceChildren(...colors.map(color => colorChoice(color,currentColor)));
+        if (focused) [...group.querySelectorAll('input')].find(input => input.value === focused)?.focus();
+        element('palette').disabled = !rules.change;
+        element('assigned').querySelector('div').replaceChildren(...palettes.filter(p => p.account !== accountId && p.role !== 'viewer').map(p => {
+            const row = document.createElement('p');
+            row.className = 'person-colors';
+            row.append(p.name, ...JSON.parse(p.palette).map(c => swatch(c,c === p.color)));
+            return row;
+        }));
+        element('rule').textContent = rules.size ? rules.size+' feste Farben pro Person' : 'Farben frei wechselbar';
+        preview();
+    }
+    const assigned = palettes.flatMap(p => JSON.parse(p.palette));
+    element('sharing').textContent = rules.exclusive && new Set(assigned).size < assigned.length ? 'Farben werden geteilt' : '';
+    presence();
+    placeCursors();
 }
 
-function draw({positionStart: start, positionEnd: end, type, color}) {
-    ctx.beginPath();
-    ctx.strokeStyle = color || 'blue';
-    ctx.lineWidth = type === 'brush' ? 14 : 5;
+function segments(stroke) {
+    const a=stroke.positionStart, b=stroke.positionEnd;
+    if (stroke.type !== 'shape') return [[a,b]];
+    const c={x:b.x,y:a.y}, d={x:a.x,y:b.y};
+    return [[a,c],[c,b],[b,d],[d,a]];
+}
+
+function distance(p,a,b) {
+    const dx=b.x-a.x, dy=b.y-a.y;
+    const t=Math.max(0,Math.min(1,((p.x-a.x)*dx+(p.y-a.y)*dy)/(dx*dx+dy*dy || 1)));
+    return Math.hypot(p.x-a.x-t*dx,p.y-a.y-t*dy);
+}
+
+function touchesStroke(eraser,stroke) {
+    const [a,b]=segments(eraser)[0];
+    const radius=(eraser.width+stroke.width)/2;
+    const side=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
+    return segments(stroke).some(([p,q]) =>
+        (side(a,b,p)*side(a,b,q)<0 && side(p,q,a)*side(p,q,b)<0)
+        || Math.min(distance(a,p,q),distance(b,p,q),distance(p,a,b),distance(q,a,b)) <= radius);
+}
+
+function draw(stroke) {
+    const legacy = !stroke.gesture;
+    ctx.strokeStyle = ctx.fillStyle = stroke.color;
+    ctx.lineWidth = legacy ? (stroke.type === 'brush' ? 28 : 10) : stroke.width;
     ctx.lineCap = 'round';
-    ctx.moveTo(start.x, start.y);
-    ctx.lineTo(end.x, end.y);
-    ctx.stroke();
-}
-
-function clear() {
-    stopReplay();
-    redraw.disabled = true;
-    previous = null;
-    picture.length = 0;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-}
-
-function receive({path, data}) {
-    switch (path) {
-        case 'room/state':
-            updateRoom(data);
-            break;
-        case 'room/refresh':
-            send('room/state');
-            break;
-        case 'room/open':
-            location.assign('/?room=' + encodeURIComponent(data.id));
-            break;
-        case 'room/invite':
-            element('link').hidden = false;
-            element('link').value = location.origin + '/#invite=' + data.token;
-            element('link').select();
-            break;
-        case 'room/list':
-            element('rooms').replaceChildren(...data.rooms.map(r => new Option(r.title, r.id)));
-            element('rooms').value = roomId;
-            break;
-        case 'text':
-            notify(data.text);
-            status.value = data.text;
-            submit.disabled = false;
-            break;
-        case 'user/login':
-            const invitation = sessionStorage.getItem('invitation');
-            if (invitation) {
-                sessionStorage.removeItem('invitation');
-                history.replaceState(null, '', '/');
-                send('room/redeem', {token: invitation});
-            }
-            send('room/list');
-            send('room/state');
-            clear();
-            users.replaceChildren();
-            form.hidden = true;
-            room.hidden = false;
-            break;
-        case 'user/add': {
-            const item = document.createElement('li');
-            item.id = 'member-' + data.account;
-            const avatar = document.createElement('span');
-            avatar.className = 'avatar';
-            avatar.setAttribute('aria-hidden', 'true');
-            avatar.textContent = data.username.trim().split(/\s+/u).slice(0, 2).map(word => Array.from(word)[0]).join('').toLocaleUpperCase('de');
-            item.append(avatar, data.username);
-            if (data.isMe) {
-                const badge = document.createElement('span');
-                badge.className = 'pill';
-                badge.textContent = 'Du';
-                item.append(badge);
-            }
-            users.append(item);
-            send('room/state');
-            break;
+    const factor = legacy ? 2 : 1;
+    for (const [a,b] of segments(stroke)) {
+        ctx.beginPath();
+        if (a.x === b.x && a.y === b.y) {
+            ctx.arc(a.x*factor,a.y*factor,ctx.lineWidth/2,0,Math.PI*2);
+            ctx.fill();
+        } else {
+            ctx.moveTo(a.x*factor,a.y*factor);
+            ctx.lineTo(b.x*factor,b.y*factor);
+            ctx.stroke();
         }
-        case 'user/remove':
-            document.getElementById('member-' + data.account)?.remove();
-            break;
-        case 'paint':
-            appendStroke(data);
-            break;
-        case 'paint/clear':
-            clear();
-            break;
+    }
+}
+
+function repaint() {
+    const strokes=[...picture,...pending];
+    if (gesture?.preview) strokes.push(gesture.preview);
+    const visible=[];
+    for (const stroke of strokes) {
+        if (stroke.type !== 'eraser') { visible.push(stroke); continue; }
+        const erased = new Set(visible.filter(s => s.account === stroke.account && touchesStroke(stroke,s)).map(s=>s.gesture));
+        for (let i=visible.length-1;i>=0;i--) if (visible[i].account===stroke.account && erased.has(visible[i].gesture)) visible.splice(i,1);
+    }
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    visible.forEach(draw);
+}
+
+function receive({path,data}) {
+    switch (path) {
+    case 'room/state': updateRoom(data); break;
+    case 'room/refresh': send('room/state'); break;
+    case 'room/open': location.assign('/?room='+encodeURIComponent(data.id)); break;
+    case 'room/invite':
+        element('link').hidden=false;
+        element('link').value=location.origin+'/#invite='+data.token;
+        element('link').select();
+        break;
+    case 'room/list': {
+        element('rooms').replaceChildren(...data.rooms.map(r=>new Option(r.title,r.id)));
+        element('rooms').value=roomId;
+        const entry=data.rooms.find(r=>r.id===roomId);
+        element('room-name').textContent=entry?.title ?? '';
+        element('visibility').textContent=entry?.public ? 'Öffentlich' : 'Privat';
+        break;
+    }
+    case 'text': notify(data.text); status.value=data.text; submit.disabled=false; break;
+    case 'user/login': {
+        const invitation=sessionStorage.getItem('invitation');
+        if (invitation) { sessionStorage.removeItem('invitation'); history.replaceState(null,'','/'); send('room/redeem',{token:invitation}); }
+        online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; repaint();
+        send('room/list'); send('room/state'); form.hidden=true; room.hidden=false; break;
+    }
+    case 'user/add': online.set(data.account,data.username); send('room/state'); break;
+    case 'user/remove': online.delete(data.account); cursors.delete(data.account); presence(); placeCursors(); break;
+    case 'cursor': if (data.account!==accountId) { cursors.set(data.account,{...data,at:Date.now()}); placeCursors(); } break;
+    case 'paint': {
+        const index=pending.findIndex(s=>s.account===data.account && s.gesture===data.gesture && s.positionEnd.x===data.positionEnd.x && s.positionEnd.y===data.positionEnd.y);
+        if (index>=0) pending.splice(index,1);
+        picture.push(data);
+        if (data.type==='eraser' || pending.length || index>=0 || gesture?.preview) repaint();
+        else draw(data);
+        saved=Date.now(); break;
+    }
+    case 'paint/clear': picture.length=pending.length=0; gesture=null; repaint(); break;
     }
 }
 
@@ -239,7 +291,7 @@ async function enterRoom() {
         socket.onopen = () => socket.send(JSON.stringify({path: 'user/login'}));
         socket.onmessage = event => receive(JSON.parse(event.data));
         socket.onclose = () => {
-            stopReplay();
+            touches.clear(); pinch=null; gesture=null;
             room.hidden = true;
             form.hidden = false;
             submit.disabled = false;
@@ -272,48 +324,6 @@ function point(event) {
     };
 }
 
-canvas.onpointerdown = event => {
-    if (!canDraw || !event.isPrimary || event.button !== 0) return;
-    if (replayFrame !== null) finishReplay();
-    canvas.setPointerCapture(event.pointerId);
-    previous = point(event);
-};
-canvas.onlostpointercapture = event => {
-    if (event.isPrimary) previous = null;
-};
-canvas.onpointermove = event => {
-    if (!previous || !event.isPrimary || !canvas.hasPointerCapture(event.pointerId)
-        || socket.readyState !== WebSocket.OPEN) return;
-    const stroke = {type: element('tool').value, color: element('color').value, positionStart: previous, positionEnd: point(event)};
-    socket.send(JSON.stringify({path: 'paint', data: stroke}));
-    previous = stroke.positionEnd;
-};
-
-redraw.onclick = () => {
-    if (replayFrame !== null) {
-        finishReplay();
-        return;
-    }
-    previous = null;
-    const count = picture.length;
-    const duration = Math.min(8000, Math.max(800, count * 12));
-    let start;
-    let index = 0;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    redraw.textContent = 'Wiedergabe überspringen';
-
-    function frame(now) {
-        start ??= now;
-        const progress = Math.min(1, (now - start) / duration);
-        // Keep the original duration even when other people draw during replay.
-        const end = progress === 1 ? picture.length : Math.floor(progress * count);
-        while (index < end) draw(picture[index++]);
-        if (progress === 1) stopReplay();
-        else replayFrame = requestAnimationFrame(frame);
-    }
-    replayFrame = requestAnimationFrame(frame);
-};
-
 const clearDialog = element('clear-dialog');
 element('clear').onclick = () => {
     clearDialog.returnValue = '';
@@ -327,12 +337,153 @@ element('rooms').onchange = event => location.assign('/?room=' + encodeURICompon
 element('rooms').onfocus = () => send('room/list');
 element('create').onclick = () => send('room/create', {title: element('title').value, public: element('public').checked});
 element('invite').onclick = () => send('room/invite', {role: document.querySelector('[name=invite-role]:checked').value});
-for (const key of ['color','palette']) element(key).onchange = event => {
-    send('room/color', {color: event.target.value});
+element('palette').onchange = event => {
+    send('room/color',{color:event.target.value});
     send('room/state');
+    if (mobile.matches) element('pen').hidePopover();
+};
+element('exclusive').onchange=()=>{
+    element('size').max=element('exclusive').checked ? 3 : 6;
+    element('size').value=Math.min(Number(element('size').value),Number(element('size').max));
 };
 element('save').onclick = () => {
-    const rules = {size: Number(element('size').value)};
-    for (const key of ['pencil','brush','change','exclusive']) rules[key] = element(key).checked;
-    send('room/settings', rules);
+    const rules={size:Number(element('size').value)};
+    for (const key of ['pencil','brush','line','shape','eraser','change','exclusive']) rules[key]=element(key).checked;
+    send('room/settings',rules);
 };
+for (const [tool,id] of Object.entries(tools)) {
+    element(id).onclick = () => selectTool(tool,true);
+}
+for (const size of [2,4,8,14,24]) {
+    const label=document.createElement('label');
+    const radio=document.createElement('input');
+    radio.type='radio'; radio.name='width'; radio.checked=size===width;
+    radio.setAttribute('aria-label',size+' px');
+    radio.onchange=()=>{width=size; preview();};
+    const dot=document.createElement('i');
+    dot.style.width=dot.style.height=size+'px';
+    label.append(radio,dot); element('widths').append(label);
+}
+for (const action of ['undo','redo']) element(action).onclick=()=>send('paint/'+action);
+element('extras').addEventListener('beforetoggle',event=>{
+    if (event.newState!=='open') return;
+    element('extras').replaceChildren(...['tool-line','tool-shape','redo'].filter(id=>!element(id).hidden).map(id=>{
+        const button=document.createElement('button');
+        button.textContent=element(id).title;
+        button.onclick=()=>{element('extras').hidePopover();element(id).click();};
+        return button;
+    }));
+});
+
+function setView(scale,x,y) {
+    zoom=Math.max(0.5,Math.min(4,scale));
+    canvas.style.setProperty('--zoom',zoom);
+    const box=element('table').getBoundingClientRect();
+    const sheet=canvas.getBoundingClientRect();
+    const limitX=Math.max(0,(sheet.width-box.width)/2), limitY=Math.max(0,(sheet.height-box.height)/2);
+    pan={x:Math.max(-limitX,Math.min(limitX,x)),y:Math.max(-limitY,Math.min(limitY,y))};
+    canvas.style.setProperty('--pan-x',pan.x+'px');
+    canvas.style.setProperty('--pan-y',pan.y+'px');
+    document.querySelector('#zoom output').value=Math.round(100*zoom)+' %';
+    placeCursors();
+}
+element('minus').onclick=()=>setView(zoom/1.2,pan.x,pan.y);
+element('plus').onclick=()=>setView(zoom*1.2,pan.x,pan.y);
+window.addEventListener('resize',()=>setView(zoom,pan.x,pan.y));
+
+function placeCursors() {
+    if (!state) return;
+    const table=element('table').getBoundingClientRect();
+    const rect=canvas.getBoundingClientRect();
+    const overlay=element('cursors');
+    for (const [account,cursor] of cursors) {
+        if (Date.now()-cursor.at>5000) {cursors.delete(account);continue;}
+        const person=state.palettes.find(p=>p.account===account);
+        if (!person) continue;
+        const x=rect.left-table.left+cursor.x/1600*rect.width;
+        const y=rect.top-table.top+cursor.y/1000*rect.height;
+        const outside=x<0 || y<0 || x>table.width || y>table.height;
+        let marker=element('cursor-'+account);
+        if (!marker) {
+            marker=document.createElement('button');
+            marker.id='cursor-'+account;
+            const arrow=document.createElement('img');arrow.alt='';
+            marker.append(arrow,document.createElement('span'));overlay.append(marker);
+        }
+        marker.className=outside?'cursor edge':'cursor';
+        marker.tabIndex=outside?0:-1;
+        marker.lastChild.textContent=person.name+(outside ? (x<0?' ‹':x>table.width?' ›':y<0?' ↑':' ↓') : '');
+        marker.style.setProperty('--ink',person.color);
+        marker.style.setProperty('--label',['#f2c230','#c98a1b'].includes(person.color)?'var(--pr-ink)':'white');
+        marker.style.left=Math.max(0,Math.min(table.width-marker.offsetWidth,x))+'px';
+        marker.style.top=Math.max(0,Math.min(table.height-marker.offsetHeight,y))+'px';
+        marker.onclick=()=>setView(zoom,pan.x+table.width/2-x,pan.y+table.height/2-y);
+    }
+    for (const marker of overlay.children) if (!cursors.has(Number(marker.id.slice(7)))) marker.remove();
+}
+setInterval(()=>{if (!room.hidden) {placeCursors();presence();}},1000);
+function publish(end) {
+    const stroke={type:gesture.tool,color:gesture.color,width:gesture.width,gesture:gesture.id,account:accountId,
+        positionStart:gesture.start,positionEnd:end};
+    pending.push(stroke);
+    send('paint',stroke);
+    if (stroke.type==='eraser' || gesture.preview) repaint(); else draw(stroke);
+    gesture.start=end;
+}
+function fingers() {
+    const [a,b]=[...touches.values()];
+    return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+}
+canvas.onpointerdown=event=>{
+    if (event.button!==0) return;
+    canvas.setPointerCapture(event.pointerId);
+    touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if (touches.size===2) {
+        gesture=null; repaint();
+        pinch={...fingers(),zoom,pan};
+        element('hint').hidden=true;
+        return;
+    }
+    if (touches.size!==1 || !canDraw || pinch) return;
+    element('pen').hidePopover();
+    gesture={id:crypto.randomUUID(),pointer:event.pointerId,start:point(event),tool:activeTool,width,color:currentColor,moved:false};
+};
+canvas.onpointermove=event=>{
+    if (touches.has(event.pointerId)) touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
+    if (pinch && touches.size>=2) {
+        const f=fingers(), table=element('table').getBoundingClientRect();
+        const scale=Math.max(.5,Math.min(4,pinch.zoom*f.d/pinch.d));
+        const ratio=scale/pinch.zoom;
+        const x=pinch.x-table.left-table.width/2, y=pinch.y-table.top-table.height/2;
+        setView(scale,pinch.pan.x*ratio+f.x-pinch.x+x*(1-ratio),pinch.pan.y*ratio+f.y-pinch.y+y*(1-ratio));
+        return;
+    }
+    if (!canDraw || pinch) return;
+    const end=point(event);
+    if (performance.now()-lastCursor>=34) {send('cursor',end);lastCursor=performance.now();}
+    if (gesture?.pointer!==event.pointerId) return;
+    gesture.moved=true;
+    if (gesture.tool==='line' || gesture.tool==='shape') {
+        gesture.preview={...gesture,type:gesture.tool,gesture:gesture.id,positionStart:gesture.start,positionEnd:end};
+        repaint();
+    } else publish(end);
+};
+function finish(event,cancelled) {
+    if (gesture?.pointer===event.pointerId) {
+        if (!cancelled) {
+            const end=point(event);
+            if (!gesture.moved || gesture.preview || end.x!==gesture.start.x || end.y!==gesture.start.y) publish(end);
+        }
+        gesture=null;
+        repaint();
+    }
+    touches.delete(event.pointerId);
+    if (!touches.size) pinch=null;
+}
+canvas.onpointerup=e=>finish(e,false);
+canvas.onlostpointercapture=canvas.onpointercancel=e=>finish(e,true);
+let sheetY;
+element('pen').addEventListener('touchstart',e=>{sheetY=e.touches[0].clientY;},{passive:true});
+element('pen').addEventListener('touchend',e=>{
+    if (mobile.matches && !element('pen').scrollTop && e.changedTouches[0].clientY-sheetY>64) element('pen').hidePopover();
+});
