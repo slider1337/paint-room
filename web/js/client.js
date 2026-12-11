@@ -245,12 +245,12 @@ function receive({path,data}) {
         shareToken=data.token;setInvitation();
         break;
     case 'room/list': {
-        element('rooms').replaceChildren(...data.rooms.map(r=>new Option(r.title,r.id)));
-        element('rooms').value=roomId;
         const entry=data.rooms.find(r=>r.id===roomId);
         element('room-name').textContent=entry?.title ?? '';
         visibility=Number(entry?.public ?? 0);
         element('visibility').textContent=['Privat','Öffentlich','Nur mit Link'][visibility];
+        element('menu-live').hidden=!visibility;
+        element('menu-live').href='/live/'+roomId;
         setInvitation();
         break;
     }
@@ -386,9 +386,6 @@ clearDialog.addEventListener('close', () => {
     }
 });
 
-element('rooms').onchange = event => location.assign('/?room=' + encodeURIComponent(event.target.value));
-element('rooms').onfocus = () => send('room/list');
-element('create').onclick = () => send('room/create', {title: element('title').value, public: element('public').checked});
 const artistChoice=document.querySelector('[name=invite-role][value=artist]');
 function setInvitation() {
     const artist=artistChoice.checked;

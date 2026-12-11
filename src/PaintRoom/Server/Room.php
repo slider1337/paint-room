@@ -25,7 +25,7 @@ final class Room
     public function watch(int $id, Closure $send): bool
     {
         $title = $this->rooms->liveTitle($this->roomId);
-        if ($title === null) {
+        if ($title === null || isset($this->watchers[$id])) {
             return false;
         }
         $this->watchers[$id] = $send;
@@ -44,7 +44,9 @@ final class Room
             static fn(array $p): bool => in_array($p['account'],$accounts,true) && $p['role'] !== 'viewer'));
         $count = count($this->watchers);
         $viewers = $count+count(array_unique($accounts))-count($artists);
-        $this->storage->query('INSERT OR REPLACE INTO presence VALUES(?,?,?)',[$this->roomId,count($artists),$viewers]);
+        $avatars = array_map(static fn(array $p): array => ['name'=>$p['name'],'color'=>$p['color']],array_slice($artists,0,4));
+        $this->storage->query('INSERT OR REPLACE INTO presence(room,artists,viewers,avatars) VALUES(?,?,?,?)',
+            [$this->roomId,count($artists),$viewers,json_encode($avatars,JSON_THROW_ON_ERROR)]);
         if ($count === 0) {
             return;
         }
@@ -183,6 +185,8 @@ final class Room
             } else {
                 $this->storage->append($this->roomId,$paint);
             }
+            $this->storage->query('UPDATE visits SET edited=? WHERE room=? AND account=? AND (edited IS NULL OR edited<?)',
+                [time(),$this->roomId,$actor['id'],time()-5]);
             $this->broadcast(null, $paint);
         }
     }
@@ -197,7 +201,7 @@ final class Room
 
         $firstConnection = !in_array($account, array_column($this->members, 'account'), true);
         $this->members[$id] = ['account' => $account, 'name' => $name, 'send' => $send];
-        $this->storage->query('INSERT OR REPLACE INTO visits VALUES(?,?,?)',[$account,$this->roomId,time()]);
+        $this->storage->query('INSERT INTO visits(account,room,visited) VALUES(?,?,?) ON CONFLICT(account,room) DO UPDATE SET visited=excluded.visited',[$account,$this->roomId,time()]);
         $send(self::message('user/login', ['username' => $name]));
         foreach ($this->storage->picture($this->roomId) as $paint) {
             $send($paint);

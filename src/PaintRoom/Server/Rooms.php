@@ -45,7 +45,7 @@ final readonly class Rooms
         $rows = $this->db->query("SELECT r.id,r.title,r.public,owner.name AS creator,
             CASE WHEN r.owner=? OR CAST(? AS INTEGER)=1 THEN 'admin' WHEN a.role='observer' THEN NULL
                  WHEN r.id='main' AND CAST(? AS INTEGER)>0 THEN 'artist' ELSE a.role END AS role,
-            (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,v.visited,
+            (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,v.visited,v.edited,p.avatars,
             COALESCE(p.artists,0) AS artists,COALESCE(p.viewers,0) AS viewers
             FROM rooms r LEFT JOIN accounts owner ON r.owner=owner.id LEFT JOIN artists a ON a.room=r.id AND a.account=?
             LEFT JOIN visits v ON v.room=r.id AND v.account=? LEFT JOIN presence p ON p.room=r.id

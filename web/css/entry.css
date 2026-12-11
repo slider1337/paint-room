@@ -21,3 +21,8 @@
 #fullscreen {position:absolute;z-index:2;right:12px;top:8px}
 #live-note {position:absolute;z-index:1;bottom:12px;left:50%;transform:translateX(-50%);background:var(--pr-bar);padding:8px 16px;border-radius:20px;text-align:center;pointer-events:none}
 @media(max-width:599px){.overview-bar {flex-wrap:wrap}.overview-bar img {width:94px} #room-search {order:4;width:100%}.room-card.recent {grid-column:auto}.live .brand img {width:70px}.live .room-bar {padding-right:90px}}
+.field-error {color:var(--pr-danger)}
+#menu-live {display:block;padding:12px;color:var(--pr-primary)}
+.live #people {display:flex!important;pointer-events:none;margin-right:100px}
+.live #count {display:inline}
+@media(max-width:599px){.live #people {margin-right:0}.live #avatars {display:none}}

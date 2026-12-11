@@ -118,6 +118,7 @@ final class EntryTest extends TestCase
 
     public function testLiveViewsAndExpiringArtistInvitation(): void
     {
+        $this->db->signIn(1,'A');
         $admin=['id'=>1,'name'=>'A','superadmin'=>true];
         $directory=new Rooms($this->db);
         $id=$directory->create($admin,'Private',false);
@@ -128,8 +129,14 @@ final class EntryTest extends TestCase
         self::assertTrue($room->watch(2,$send));
         $room->receive(3,'{"path":"user/login"}',$admin,$send);
         $room->receive(3,'{"path":"paint","data":{"type":"pencil","positionStart":{"x":1,"y":1},"positionEnd":{"x":4,"y":5}}}',$admin,$send);
-        self::assertStringContainsString('live/presence',implode('',$frames));
-        self::assertStringContainsString('"path":"paint"',implode('',$frames));
+        $paths=[];
+        foreach ($frames as $frame) {
+            $event=json_decode($frame,true,flags: JSON_THROW_ON_ERROR);
+            self::assertIsArray($event);
+            $paths[]=$event['path'];
+        }
+        self::assertContains('live/presence',$paths);
+        self::assertContains('paint',$paths);
         $room->leave(2);
         $token=$directory->invite($id,$admin,'artist');
         self::assertSame($id,$directory->redeem(['id'=>2,'name'=>'B','superadmin'=>false],$token));

@@ -166,6 +166,7 @@
             <button id="settings-open" popovertarget="settings">
                 Raumverwaltung
             </button>
+            <a id="menu-live" target="_blank" rel="noopener" hidden>Live-Ansicht öffnen ↗</a>
             <button id="clear" class="danger-outline">
                 Leinwand leeren …
             </button>
@@ -174,43 +175,6 @@
             </button>
             <button id="logout">
                 Abmelden
-            </button>
-        </section>
-        <section id="directory" class="popover" popover>
-            <h2>
-                Räume
-            </h2>
-            <label>
-                Raum
-                <select id="rooms"></select>
-            </label>
-            <button class="primary" popovertarget="create-panel">
-                Neuer Raum
-            </button>
-        </section>
-        <section id="create-panel" class="popover" popover aria-labelledby="create-heading">
-            <h2 id="create-heading">
-                Neuer Raum
-            </h2>
-            <label>
-                Name des neuen Raums
-                <input id="title" maxlength="80">
-            </label>
-            <fieldset>
-                <legend>
-                    Sichtbarkeit
-                </legend>
-                <label class="radio-card">
-                    <input type="radio" name="visibility" checked>
-                    Privat
-                </label>
-                <label class="radio-card">
-                    <input id="public" type="radio" name="visibility">
-                    Öffentlich
-                </label>
-            </fieldset>
-            <button class="primary" id="create">
-                Raum anlegen
             </button>
         </section>
         <section id="settings" class="popover" popover aria-label="Raumverwaltung">

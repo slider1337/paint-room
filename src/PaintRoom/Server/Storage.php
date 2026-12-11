@@ -33,8 +33,8 @@ final readonly class Storage
                 $this->query('ALTER TABLE invitations ADD COLUMN expires INTEGER');
                 $this->query('UPDATE invitations SET expires=?',[time()+604800]);
             }
-            $this->query('CREATE TABLE IF NOT EXISTS visits(account INTEGER NOT NULL,room TEXT NOT NULL,visited INTEGER NOT NULL,PRIMARY KEY(account,room))');
-            $this->query('CREATE TABLE IF NOT EXISTS presence(room TEXT PRIMARY KEY,artists INTEGER NOT NULL,viewers INTEGER NOT NULL)');
+            $this->query('CREATE TABLE IF NOT EXISTS visits(account INTEGER NOT NULL,room TEXT NOT NULL,visited INTEGER NOT NULL,edited INTEGER,PRIMARY KEY(account,room))');
+            $this->query('CREATE TABLE IF NOT EXISTS presence(room TEXT PRIMARY KEY,artists INTEGER NOT NULL,viewers INTEGER NOT NULL,avatars TEXT NOT NULL)');
             $this->query('CREATE TABLE IF NOT EXISTS previews(room TEXT PRIMARY KEY,created INTEGER NOT NULL,image TEXT NOT NULL)');
             $this->query('CREATE TABLE IF NOT EXISTS email_accounts(email TEXT PRIMARY KEY,account INTEGER NOT NULL UNIQUE,password TEXT)');
             $this->query('CREATE TABLE IF NOT EXISTS email_tokens(email TEXT NOT NULL,kind TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,

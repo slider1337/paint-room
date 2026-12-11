@@ -58,6 +58,14 @@ export function emailEntry(initial='register', token='') {
     };
     el('entry-switch').onclick=()=>show(mode==='register'?'login':mode==='pending'||mode==='login'?'register':'login');
     el('forgot').onclick=()=>show('forgot');
+    for (const field of form.querySelectorAll('#email-entry input')) {
+        const error=document.createElement('small');
+        error.id='error-'+field.name;error.className='field-error';
+        field.setAttribute('aria-describedby',error.id);
+        field.parentElement.append(error);
+        field.oninvalid=()=>{field.setAttribute('aria-invalid','true');error.textContent=field.validationMessage;};
+        field.oninput=()=>{field.removeAttribute('aria-invalid');error.textContent='';};
+    }
     form.onsubmit=async event=>{
         event.preventDefault();
         const fields=Object.fromEntries(new FormData(form));
@@ -99,9 +107,25 @@ export async function overview(account) {
         const info=document.createElement('small');
         const role={admin:'Raumadmin',artist:'Zeichner',viewer:'Zuschauer'}[room.role];
         info.textContent=[[ 'Privat','Öffentlich','Nur mit Link'][room.public],role || (room.creator && 'von '+room.creator)].filter(Boolean).join(' · ');
+        const avatars=document.createElement('span');
+        for (const artist of JSON.parse(room.avatars || '[]')) {
+            const badge=document.createElement('i');
+            badge.className='avatar';
+            badge.style.setProperty('--member-color',artist.color);
+            badge.title=artist.name;
+            badge.textContent=artist.name.trim().split(/\s+/).slice(0,2).map(word=>Array.from(word)[0]).join('');
+            avatars.append(badge);
+        }
         const active=document.createElement('span');
         active.textContent=(room.artists?room.artists+' zeichnen':'Niemand zeichnet')+' · '+room.viewers+' schauen zu · '+room.members+' Mitglieder';
-        a.append(img,title,info,active);
+        a.append(img,title,info);
+        if (avatars.childElementCount) a.append(avatars);
+        a.append(active);
+        if (featured && room.edited) {
+            const when=document.createElement('small');
+            when.textContent='Zuletzt von dir bearbeitet: '+new Intl.DateTimeFormat('de-DE',{dateStyle:'short',timeStyle:'short'}).format(room.edited*1000);
+            a.append(when);
+        }
         if (featured) {
             const resume=document.createElement('b');resume.textContent='Fortsetzen';a.append(resume);
         }
