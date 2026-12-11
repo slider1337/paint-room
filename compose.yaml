@@ -23,6 +23,8 @@ services:
     restart: unless-stopped
     volumes: [canvas:/data]
     environment:
+      BREVO_API_KEY: "${BREVO_API_KEY:-}"
+      BREVO_SENDER_EMAIL: "${BREVO_SENDER_EMAIL:-}"
       PAINT_ORIGIN: "${PAINT_ORIGIN:-https://paint-room.de}"
       PAINT_GOOGLE_CLIENT_ID: "${PAINT_GOOGLE_CLIENT_ID:-}"
       PAINT_GOOGLE_CLIENT_SECRET: "${PAINT_GOOGLE_CLIENT_SECRET:-}"

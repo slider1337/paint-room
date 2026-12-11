@@ -129,3 +129,18 @@ test('private room invitation, live spectator and independent canvas', {timeout:
     }
     assert.ok(!other.queue.some(frame => frame.path === 'paint' && frame.data.username === 'Owner'));
 });
+
+test('anonymous live socket replays the public room and reports its audience', {timeout: 10000}, async t => {
+    const ws = new WebSocket('ws://' + serviceHost('worker') + ':8080/live/main/socket');
+    t.after(() => ws.close());
+    const received = new Promise((resolve, reject) => {
+        ws.onerror = reject;
+        ws.onmessage = ({data}) => {
+            const frame = JSON.parse(data);
+            if (frame.path === 'live/presence') resolve(frame.data);
+        };
+    });
+    await once(ws,'open');
+    ws.send('watch');
+    assert.ok((await received).viewers >= 1);
+});

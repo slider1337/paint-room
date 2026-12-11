@@ -76,7 +76,7 @@ final class AuthTest extends TestCase
                 if ($url === 'https://openidconnect.googleapis.com/v1/userinfo') {
                     return ['sub' => '42', 'name' => $name];
                 }
-                self::assertStringStartsWith('https://graph.facebook.com/v27.0/me?fields=id,name&appsecret_proof=', $url);
+                self::assertStringStartsWith('https://graph.facebook.com/v27.0/me?fields=id,name,email&appsecret_proof=', $url);
                 return ['id' => '42', 'name' => $name];
             }, ['google' => ['google-client','secret'], 'facebook' => ['facebook-client','secret']]);
         self::assertSame('["google","facebook"]', $auth->handle($this->request('/auth/providers'))->rawBody());

@@ -1,3 +1,4 @@
+import {afterLogin,emailEntry,overview} from './entry.js';
 const form = document.querySelector('#paint-room-login');
 const room = document.querySelector('main');
 const users = document.querySelector('ul');
@@ -11,6 +12,10 @@ const invite = location.hash.startsWith('#invite=') ? location.hash.slice(8) : '
 if (invite) sessionStorage.setItem('invitation', invite);
 const roomId = sessionStorage.getItem('invitation') ? 'main' : query.get('room') || 'main';
 const endpoint = new URL('/rooms/' + encodeURIComponent(roomId) + '/socket', location.href);
+const live = /^\/live\/(main|[a-f0-9]{24})$/.test(location.pathname);
+let visibility=0;
+let shareToken='';
+let watchers=0;
 let accountId;
 let canDraw = false;
 function send(path, data) {
@@ -91,7 +96,7 @@ function presence() {
     if (!state) return;
     const people = state.palettes.filter(p => online.has(p.account));
     const artists = people.filter(p => p.role !== 'viewer');
-    const viewers = people.length - artists.length;
+    const viewers = watchers + people.length - artists.length;
     element('avatars').replaceChildren(...artists.slice(0,4).map(avatar));
     element('count').textContent = artists.length + ' zeichnen';
     element('viewer-count').textContent = viewers + ' schauen zu';
@@ -130,6 +135,7 @@ function selectTool(tool, toggle = false) {
 
 function updateRoom(data) {
     state = data;
+    watchers=data.watchers ?? 0;
     const {role,rules,palettes} = state;
     canDraw = role !== 'viewer';
     for (const [key,id] of Object.entries(tools)) {
@@ -137,11 +143,13 @@ function updateRoom(data) {
         element(id).disabled = !canDraw;
     }
     element('toolbar').hidden = !canDraw;
-    for (const id of ['clear','settings-open','invite-open']) element(id).hidden = role !== 'admin';
+    for (const id of ['clear','settings-open']) element(id).hidden = role !== 'admin';
     for (const key of ['pencil','brush','change','exclusive','line','shape','eraser']) element(key).checked = rules[key] ?? true;
     element('size').value = rules.size;
     element('size').max = rules.exclusive ? 3 : 6;
     if (rules[activeTool] === false) selectTool('pencil');
+    element('invite-open').hidden=role==='viewer';
+    setInvitation();
     const me = palettes.find(p => p.account === accountId);
     if (me && canDraw) {
         currentColor = me.color.toLowerCase();
@@ -223,20 +231,27 @@ function repaint() {
 
 function receive({path,data}) {
     switch (path) {
+    case 'live/title': element('room-name').textContent=data.title; break;
+    case 'live/count': watchers=data.watchers; presence(); break;
+    case 'live/presence':
+        online.clear();
+        data.artists.forEach(p=>online.set(p.account,p.name));
+        watchers=data.viewers;
+        state={palettes:data.artists}; presence(); break;
     case 'room/state': replaying=false; updateRoom(data); break;
     case 'room/refresh': send('room/state'); break;
     case 'room/open': location.assign('/?room='+encodeURIComponent(data.id)); break;
     case 'room/invite':
-        element('link').hidden=false;
-        element('link').value=location.origin+'/#invite='+data.token;
-        element('link').select();
+        shareToken=data.token;setInvitation();
         break;
     case 'room/list': {
-        element('rooms').replaceChildren(...data.rooms.map(r=>new Option(r.title,r.id)));
-        element('rooms').value=roomId;
         const entry=data.rooms.find(r=>r.id===roomId);
         element('room-name').textContent=entry?.title ?? '';
-        element('visibility').textContent=entry?.public ? 'Öffentlich' : 'Privat';
+        visibility=Number(entry?.public ?? 0);
+        element('visibility').textContent=['Privat','Öffentlich','Nur mit Link'][visibility];
+        element('menu-live').hidden=!visibility;
+        element('menu-live').href='/live/'+roomId;
+        setInvitation();
         break;
     }
     case 'text': notify(data.text); status.value=data.text; submit.disabled=false; break;
@@ -268,10 +283,32 @@ function receive({path,data}) {
 async function enterRoom() {
     submit.disabled = true;
     try {
+        if (location.hash==='#confirm-facebook') {
+            form.querySelector('h1').textContent='Bestätige deine E-Mail-Adresse';
+            submit.hidden=true;
+            status.value='Öffne den Bestätigungslink in der E-Mail, um die Facebook-Anmeldung abzuschließen.';
+            return;
+        }
+        if (live) {
+            form.hidden=true;room.hidden=false;room.classList.add('live');
+            element('live-note').hidden=element('fullscreen').hidden=false;
+            element('visibility').textContent='● Live';
+            element('fullscreen').onclick=()=>document.fullscreenElement ? document.exitFullscreen() : room.requestFullscreen();
+            endpoint.pathname=location.pathname+'/socket';
+            socket=new WebSocket(endpoint);
+            socket.onopen=()=>{element('live-note').textContent='Du schaust live zu. Neue Striche erscheinen hier sofort.';picture.length=0;repaint();socket.send('watch');};
+            socket.onmessage=event=>receive(JSON.parse(event.data));
+            socket.onclose=()=>{element('live-note').textContent='Live-Verbindung getrennt. Erneut verbinden …';setTimeout(enterRoom,5000);};
+            return;
+        }
+        const mail=location.hash.match(/^#(verify|reset)=([a-f0-9]{64})$/);
+        if (mail) {emailEntry(mail[1],mail[2]);return;}
         const response = await fetch('/auth/session', {cache: 'no-store'});
         if (!response.ok) throw new Error();
         const account = await response.json();
+        if (query.has('public')) {await overview(account);return;}
         if (!account) {
+            if (query.has('room')) sessionStorage.setItem('return-room','/?room='+roomId);
             const providers = await fetch('/auth/providers', {cache: 'no-store'});
             if (!providers.ok) throw new Error();
             const labels = {google: 'Google', facebook: 'Facebook', github: 'GitHub'};
@@ -286,9 +323,15 @@ async function enterRoom() {
             element('providers').replaceChildren(...links);
             element('providers').hidden = false;
             submit.hidden = true;
-            status.value = links.length ? '' : 'Die Anmeldung wird noch eingerichtet.';
+            emailEntry();
             return;
         }
+        if (!query.has('room') && !sessionStorage.getItem('invitation')) {
+            if (sessionStorage.getItem('return-room')) afterLogin();
+            else await overview(account);
+            return;
+        }
+        sessionStorage.removeItem('return-room');
         accountId = account.id;
         submit.textContent = 'Erneut beitreten als ' + account.name;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
@@ -343,10 +386,38 @@ clearDialog.addEventListener('close', () => {
     }
 });
 
-element('rooms').onchange = event => location.assign('/?room=' + encodeURIComponent(event.target.value));
-element('rooms').onfocus = () => send('room/list');
-element('create').onclick = () => send('room/create', {title: element('title').value, public: element('public').checked});
-element('invite').onclick = () => send('room/invite', {role: document.querySelector('[name=invite-role]:checked').value});
+const artistChoice=document.querySelector('[name=invite-role][value=artist]');
+function setInvitation() {
+    const artist=artistChoice.checked;
+    artistChoice.disabled=state?.role!=='admin';
+    const url=artist ? (shareToken ? location.origin+'/#invite='+shareToken : '') : (visibility ? location.origin+'/live/'+roomId : '');
+    element('link').value=url;
+    element('invite').disabled=!url;
+    element('invite').textContent='Link kopieren';
+    element('open-live').hidden=artist || !url;
+    element('open-live').href=url;
+    const hint=artist ? 'Gültig 7 Tage. Nach der Anmeldung erhältst du die Rolle Zeichner.' : visibility ? 'Mit diesem Link kannst du ohne Konto live zuschauen.' : 'In privaten Räumen ist der Zuschau-Link deaktiviert.';
+    element('invite-hint').textContent=hint+(artistChoice.disabled?' Links zum Mitzeichnen vergibt der Raumadmin.':'');
+}
+for (const choice of document.querySelectorAll('[name=invite-role]')) choice.onchange=()=>{
+    if (artistChoice.checked && !shareToken) send('room/invite',{role:'artist'});
+    setInvitation();
+};
+element('invitation').addEventListener('beforetoggle',e=>{
+    if (e.newState==='open') {
+        shareToken='';
+        document.querySelector('[name=invite-role][value=viewer]').checked=true;
+        setInvitation();
+    }
+});
+element('invite').onclick=async()=>{
+    try {await navigator.clipboard.writeText(element('link').value);element('invite').textContent='✓ Kopiert';}
+    catch {element('link').select();notify('Markierten Link kopieren.');}
+};
+for (const button of document.querySelectorAll('[popovertarget=directory]')) {
+    button.removeAttribute('popovertarget');
+    button.onclick=()=>location.assign(live?'/?public':'/');
+}
 element('palette').onchange = event => {
     send('room/color',{color:event.target.value});
     send('room/state');

@@ -46,15 +46,28 @@ def check_controls(browser, url, width):
         return [...document.fonts].every(font => font.status === 'loaded');
     }""")
 
+    page.route("**/auth/email/register", lambda route: route.fulfill(status=204))
+    page.get_by_label("Anzeigename").fill("Mia")
+    page.get_by_label("E-Mail-Adresse", exact=True).fill("mia@example.org")
+    page.get_by_label("Passwort", exact=True).fill("persoenlich-123")
+    page.locator("input[name=consent]").check()
+    page.get_by_role("button", name="Mit E-Mail registrieren", exact=True).click()
+    expect(page.get_by_role("heading", name="Bestätige deine E-Mail-Adresse")).to_be_visible()
+    expect(page.locator("#entry-info")).to_contain_text("mia@example.org")
+    page.locator("#confirmed").click()
+    expect(page.locator("#paint-room-login output")).to_contain_text("Bestätigungslink")
+
     page.unroute("**/auth/session")
     page.route("**/auth/session", lambda route: route.fulfill(json={"id": 1, "name": "Mia"}))
     page.route_web_socket("**/socket", lambda socket: room_connection(socket, messages))
+    page.route("**/auth/rooms", lambda route: route.fulfill(json=[{
+        "id":"main","title":"Testraum","public":1,"role":"artist","visited":1,"members":1,"viewers":0,"artists":1
+    }]))
     page.reload()
-    page.locator("#back" if width == 390 else ".brand").click()
     page.get_by_role("button", name="Neuer Raum").click()
-    page.get_by_role("radio", name="Öffentlich").check()
+    expect(page.locator("#new-dialog")).to_be_visible()
     page.keyboard.press("Escape")
-    expect(page.locator("#create-panel")).to_be_hidden()
+    page.get_by_role("link", name="Testraum", exact=False).filter(has_text="Fortsetzen").click()
     page.locator("#ink").click()
     page.get_by_role("radio", name="14 px", exact=True).focus()
     page.keyboard.press("Space")
@@ -104,6 +117,39 @@ def check_controls(browser, url, width):
     page.close()
 
 
+def check_live(browser, url, web):
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    errors = []
+    messages = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.route("**/live/main", lambda route: route.fulfill(path=web / "index.html", content_type="text/html"))
+
+    def connection(socket):
+        def receive(message):
+            messages.append(message)
+            if message != "watch":
+                return
+            for path, data in [
+                ("live/title", {"title":"Freies Atelier"}),
+                ("live/presence", {"artists":[], "viewers":1, "watchers":1}),
+                ("paint", {"type":"pencil", "color":"#2e9e4f", "positionStart":{"x":5,"y":5},
+                           "positionEnd":{"x":45,"y":45}}),
+            ]:
+                socket.send(json.dumps({"path":path, "data":data}))
+        socket.on_message(receive)
+
+    page.route_web_socket("**/live/main/socket", connection)
+    page.goto(url + "/live/main")
+    expect(page.locator("#room-name")).to_have_text("Freies Atelier")
+    expect(page.locator("#meta")).to_contain_text("1 schauen live zu")
+    expect(page.locator("#toolbar")).to_be_hidden()
+    expect(page.locator("#fullscreen")).to_be_visible()
+    page.wait_for_function("document.querySelector('canvas').getContext('2d').getImageData(20,20,1,1).data[3] > 0")
+    assert messages == ["watch"]
+    assert not errors, errors
+    page.close()
+
+
 if __name__ == "__main__":
     web = Path(__file__).resolve().parents[1] / "web"
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(SimpleHTTPRequestHandler, directory=web)) as server:
@@ -114,5 +160,6 @@ if __name__ == "__main__":
             for width in (390, 1280):
                 check_controls(browser, f"http://127.0.0.1:{server.server_port}", width)
                 print(f"{width} px OK")
+            check_live(browser, f"http://127.0.0.1:{server.server_port}", web)
             browser.close()
         server.shutdown()

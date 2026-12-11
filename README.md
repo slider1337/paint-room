@@ -82,3 +82,9 @@ Configure GitHub Actions for this repository:
 ## Redesign
 
 [Konzept und Projektentscheidungen](docs/redesign/SPEC.md) für Zeichenraum, Raumverwaltung und PWA.
+
+## E-Mail-Anmeldung und Live-Links (M5–M6)
+
+Für Transaktionsmails in `/opt/paint-room/auth.env` die Werte `BREVO_API_KEY` und `BREVO_SENDER_EMAIL` hinterlegen. Die Adresse muss in Brevo als Absender freigegeben sein. Der Auth-Container liest beide Variablen beim Start. Ein Bestätigungslink gilt 24 Stunden, ein Passwort-Reset eine Stunde. Nach dem Zurücksetzen laufen die bisherigen Sitzungen ab.
+
+Die Startseite führt angemeldete Personen zur Raumübersicht. Öffentliche Räume können Gäste über `/?public` finden. Ein Raum mit „Nur mit Link“ erscheint ausschließlich für seine Mitglieder in der Übersicht. Sein Zuschau-Link öffnet eine anonyme, nur lesende WebSocket-Verbindung. Mitzeichnen-Links können mehrere angemeldete Personen innerhalb von sieben Tagen verwenden.

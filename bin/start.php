@@ -20,11 +20,22 @@ $worker = new Worker('websocket://' . (getenv('PAINT_LISTEN') ?: '0.0.0.0:8080')
 $worker->name = 'Paint Room';
 $worker->onWorkerStart = static function (Worker $worker): void {
     $storage = new Storage(getenv('PAINT_DB') ?: '/data/paint.sqlite');
+    $storage->query('DELETE FROM presence');
     $rooms = [];
     $directory = new Rooms($storage);
     $admin = getenv('PAINT_ADMIN_GITHUB_ID') ?: '';
     $sessions = [];
     $worker->onWebSocketConnect = static function (TcpConnection $client, Request $request) use ($storage, $directory, $admin, &$rooms, &$sessions): void {
+        if (preg_match('~^/live/(main|[a-f0-9]{24})/socket$~D',$request->path(),$match)) {
+            $roomId = $match[1];
+            if ($directory->liveTitle($roomId) === null) {
+                $client->close("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n",true);
+                return;
+            }
+            $rooms[$roomId] ??= new Room($storage,$roomId);
+            $sessions[$client->id] = [null,$roomId];
+            return;
+        }
         $roomId = 'main';
         if (preg_match('~^/rooms/(main|[a-f0-9]{24})/socket$~D',$request->path(),$match)) {
             $roomId = $match[1];
@@ -52,6 +63,12 @@ $worker->onWorkerStart = static function (Worker $worker): void {
         }
         [$token,$roomId] = $sessions[$client->id];
         $room = $rooms[$roomId];
+        if ($token === null) {
+            if ($frame === 'watch') {
+                $room->watch($client->id,static function (string $message) use ($client): void { $client->send($message); });
+            }
+            return;
+        }
         $account = $storage->account($token,$admin);
         if ($account === null) {
             $room->leave($client->id);

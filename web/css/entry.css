@@ -1,0 +1,30 @@
+#email-entry {display:grid;gap:12px}
+#consent-row {display:flex;align-items:center;font-size:13px}
+.entry-actions {display:flex;gap:6px;flex-wrap:wrap}
+.entry-actions button,#reveal {border:0;background:transparent;color:var(--pr-primary)}
+#email-entry a,#invitation a {color:var(--pr-primary)}
+#invite-hint {min-height:2em} #link {width:100%}
+.overview-bar {display:flex;align-items:center;gap:12px;padding:12px clamp(12px,4vw,48px);background:var(--pr-bar);border-bottom:1px solid var(--pr-border)}
+.overview-bar img {width:130px} #room-search {margin-left:auto;min-width:0}
+#room-cards {max-width:1280px;margin:auto;padding:clamp(16px,4vw,48px)}
+#room-cards h2 {margin-top:24px}
+.room-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:16px}
+.room-card {display:grid;align-content:start;gap:6px;background:var(--pr-surface);border:1px solid var(--pr-border);border-radius:16px;padding:12px;color:var(--pr-ink);text-decoration:none;overflow:hidden}
+.room-card img {width:100%;aspect-ratio:1.6;background:var(--pr-page);border-radius:8px}
+.room-card strong {font-size:18px}.room-card span,.room-card small {color:var(--pr-ink-3)}
+.room-card b {justify-self:start;color:white;background:var(--pr-primary);border-radius:10px;padding:10px 16px}
+.room-card.recent {grid-column:span 2}
+#paint-room.live #table {inset:60px 0 0}
+#paint-room.live canvas {width:min(calc(100% - 32px),calc((100dvh - 100px)*1.6));cursor:default}
+.live :is(#toolbar,#zoom,#hint,#menu,#invite-open,#people,#back) {display:none!important}
+.live .brand {display:inline-flex} .live #visibility {display:inline-flex;color:var(--pr-live-text);background:var(--pr-live-bg)}
+#fullscreen {position:absolute;z-index:2;right:12px;top:8px}
+#live-note {position:absolute;z-index:1;bottom:12px;left:50%;transform:translateX(-50%);background:var(--pr-bar);padding:8px 16px;border-radius:20px;text-align:center;pointer-events:none}
+@media(max-width:599px){.overview-bar {flex-wrap:wrap}.overview-bar img {width:94px} #room-search {order:4;width:100%}.room-card.recent {grid-column:auto}.live .brand img {width:70px}.live .room-bar {padding-right:90px}}
+.field-error {color:var(--pr-danger)}
+#menu-live {display:block;padding:12px;color:var(--pr-primary)}
+.live #people {display:flex!important;pointer-events:none;margin-right:100px}
+.live #count {display:inline}
+@media(max-width:599px){.live #people {margin-right:0}.live #avatars {display:none}}
+
+#pwd-tip.valid {color:var(--pr-success)}

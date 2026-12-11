@@ -16,7 +16,7 @@ final readonly class Auth
     private const PROVIDERS = [
         'github' => ['https://github.com/login/oauth/authorize', 'https://github.com/login/oauth/access_token', 'https://api.github.com/user'],
         'google' => ['https://accounts.google.com/o/oauth2/v2/auth', 'https://oauth2.googleapis.com/token', 'https://openidconnect.googleapis.com/v1/userinfo'],
-        'facebook' => ['https://www.facebook.com/v27.0/dialog/oauth', 'https://graph.facebook.com/v27.0/oauth/access_token', 'https://graph.facebook.com/v27.0/me?fields=id,name'],
+        'facebook' => ['https://www.facebook.com/v27.0/dialog/oauth', 'https://graph.facebook.com/v27.0/oauth/access_token', 'https://graph.facebook.com/v27.0/me?fields=id,name,email'],
     ];
 
     /** @param array<string,array{string,string}> $credentials
@@ -29,6 +29,7 @@ final readonly class Auth
         private string $adminId,
         private Closure $fetch,
         private array $credentials = [],
+        private ?EmailAccess $email = null,
     ) {
     }
 
@@ -41,6 +42,51 @@ final readonly class Auth
             return new Response(200, ['Content-Type' => 'application/json'], json_encode(
                 $this->storage->account($session, $this->adminId), JSON_THROW_ON_ERROR
             ));
+        }
+        if ($path === '/auth/rooms' && in_array($request->method(),['GET','POST'],true)) {
+            $actor = $this->storage->account($session,$this->adminId);
+            $rooms = new Rooms($this->storage);
+            if ($request->method() === 'GET') {
+                return new Response(200,['Content-Type'=>'application/json'],json_encode($rooms->directory($actor),JSON_THROW_ON_ERROR));
+            }
+            if ($actor === null || $request->header('origin') !== $this->origin) {
+                return new Response(403);
+            }
+            $name = $request->post('name');
+            try {
+                $id = $rooms->create($actor,is_string($name) ? $name : '',$request->post('visibility')==='public');
+                if ($request->post('visibility') === 'link') {
+                    $this->storage->query('UPDATE rooms SET public=2 WHERE id=?',[$id]);
+                }
+                return new Response(201,['Content-Type'=>'application/json'],json_encode(['id'=>$id],JSON_THROW_ON_ERROR));
+            } catch (\DomainException $error) {
+                return new Response(400,[],$error->getMessage());
+            }
+        }
+        if ($request->method()==='GET' && preg_match('~^/auth/preview/(main|[a-f0-9]{24})$~D',$path,$match)) {
+            $rooms = new Rooms($this->storage);
+            $actor = $this->storage->account($session,$this->adminId);
+            if ($rooms->liveTitle($match[1])===null && ($actor===null || $rooms->role($match[1],$actor)===null)) {
+                return new Response(404);
+            }
+            return new Response(200,['Content-Type'=>'image/webp'],(new Preview($this->storage))->image($match[1]));
+        }
+        if (str_starts_with($path,'/auth/email/') && $request->method()==='POST' && $this->email !== null) {
+            if ($request->header('origin') !== $this->origin) {
+                return new Response(403);
+            }
+            $fields = [];
+            foreach (['email','password','token','name','consent'] as $key) {
+                $value = $request->post($key);
+                $fields[$key] = is_string($value) ? $value : '';
+            }
+            try {
+                $token = $this->email->submit(substr($path,12),$fields);
+            } catch (\DomainException $error) {
+                return new Response(400,[], $error->getMessage());
+            }
+            $reply = new Response(204);
+            return $token === null ? $reply : self::cookie($reply,self::SESSION,$token,86400);
         }
         if ($path === '/auth/logout' && $request->method() === 'POST') {
             if ($request->header('origin') !== $this->origin) {
@@ -77,7 +123,7 @@ final readonly class Auth
                 $parameters['code_challenge_method'] = 'S256';
             }
             if ($provider !== 'github') {
-                $parameters['scope'] = $provider === 'google' ? 'openid profile' : 'public_profile';
+                $parameters['scope'] = $provider === 'google' ? 'openid profile email' : 'public_profile email';
             }
             return self::cookie(new Response(302, ['Location' => $authorize . '?' . http_build_query($parameters)]), self::FLOW, $state, 600);
         }
@@ -113,7 +159,18 @@ final readonly class Auth
         if (!is_string($subject) || $subject === '' || !is_string($name) || trim($name) === '') {
             return new Response(502, [], 'Account details unavailable. Please try again.');
         }
-        $token = $this->storage->signInWithProvider($provider, $subject, $name);
+        $email = $user['email'] ?? null;
+        if ($provider === 'facebook' && $this->email !== null && is_string($email) && filter_var($email,FILTER_VALIDATE_EMAIL)
+            && !$this->storage->query('SELECT 1 FROM linked_providers WHERE provider=? AND subject=?',[$provider,$subject])->fetchColumn()) {
+            try {
+                $this->email->confirmProvider($subject,$name,$email);
+            } catch (\RuntimeException) {
+                return new Response(503,[],'Bestätigungsmail konnte nicht versendet werden.');
+            }
+            return self::cookie(new Response(303,['Location'=>'/#confirm-facebook']),self::FLOW,'',0);
+        }
+        $verified = $provider === 'google' && ($user['email_verified'] ?? false) === true && is_string($email) && filter_var($email,FILTER_VALIDATE_EMAIL);
+        $token = $this->storage->signInWithProvider($provider, $subject, $name,$verified ? $email : null);
         $this->storage->logout($session);
         $redirect = self::cookie(new Response(303, ['Location' => '/']), self::FLOW, '', 0);
         return self::cookie($redirect, self::SESSION, $token, 86400);
