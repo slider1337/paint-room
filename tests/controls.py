@@ -49,12 +49,14 @@ def check_controls(browser, url, width):
     page.unroute("**/auth/session")
     page.route("**/auth/session", lambda route: route.fulfill(json={"id": 1, "name": "Mia"}))
     page.route_web_socket("**/socket", lambda socket: room_connection(socket, messages))
+    page.route("**/auth/rooms", lambda route: route.fulfill(json=[{
+        "id":"main","title":"Testraum","public":1,"role":"artist","visited":1,"members":1,"viewers":0,"artists":1
+    }]))
     page.reload()
-    page.locator("#back" if width == 390 else ".brand").click()
     page.get_by_role("button", name="Neuer Raum").click()
-    page.get_by_role("radio", name="Öffentlich").check()
+    expect(page.locator("#new-dialog")).to_be_visible()
     page.keyboard.press("Escape")
-    expect(page.locator("#create-panel")).to_be_hidden()
+    page.get_by_role("link", name="Testraum", exact=False).filter(has_text="Fortsetzen").click()
     page.locator("#ink").click()
     page.get_by_role("radio", name="14 px", exact=True).focus()
     page.keyboard.press("Space")

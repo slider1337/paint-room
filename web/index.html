@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/design/tokens.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/paint-room.css">
+    <link rel="stylesheet" href="/css/entry.css">
     <script type="module" src="/js/client.js"></script>
 </head>
 <body>
@@ -18,8 +19,32 @@
         <h1>Anmelden</h1>
         <button class="primary" disabled>Raum betreten</button>
         <nav id="providers" aria-label="Anmelden" hidden></nav>
+        <section id="email-entry" hidden>
+            <p id="entry-info"></p>
+            <label id="name-row">Anzeigename<input name="name" autocomplete="nickname" maxlength="80"></label>
+            <label id="email-row">E-Mail-Adresse<input name="email" type="email" autocomplete="email" required></label>
+            <label id="password-row">Passwort<input name="password" type="password" autocomplete="new-password"></label>
+            <button type="button" id="reveal">Passwort anzeigen</button>
+            <label id="consent-row"><input type="checkbox" name="consent" value="yes"> Ich stimme den Nutzungsbedingungen und der Datenschutzerklärung zu.</label>
+            <button class="primary" id="email-submit"></button>
+            <div class="entry-actions"><button type="button" id="entry-switch"></button><button type="button" id="forgot">Passwort vergessen?</button></div>
+            <a href="/?public">Öffentliche Räume ohne Konto ansehen</a>
+        </section>
         <output role="alert"></output>
     </form>
+    <section id="overview" hidden>
+        <header class="overview-bar"><a href="/"><img src="/brand/wordmark.svg" alt="Paint Room"></a>
+            <input id="room-search" type="search" aria-label="Räume durchsuchen" placeholder="Räume durchsuchen">
+            <button id="new-room" class="primary">+ Neuer Raum</button><button id="account-menu" popovertarget="account-panel">Konto</button>
+        </header>
+        <div id="account-panel" class="popover" popover><button id="overview-logout">Abmelden</button></div>
+        <div id="room-cards"></div><output id="directory-error" role="status"></output>
+        <dialog id="new-dialog"><form id="new-form"><h2>Neuer Raum</h2>
+            <label>Name des neuen Raums<input name="name" required maxlength="80"></label>
+            <label>Sichtbarkeit<select name="visibility"><option value="private">Privat</option><option value="link">Nur mit Link</option><option value="public">Öffentlich</option></select></label>
+            <output role="alert"></output><div class="dialog-actions"><button type="button" id="cancel-new">Abbrechen</button><button class="primary">Raum anlegen</button></div>
+        </form></dialog>
+    </section>
     <main id="paint-room" hidden>
         <header class="room-bar">
             <button class="brand" popovertarget="directory">
@@ -47,6 +72,7 @@
                 <img src="/design/icons/mehr.svg" alt="">
             </button>
         </header>
+        <button id="fullscreen" hidden>Vollbild</button><p id="live-note" hidden>Du schaust live zu. Neue Striche erscheinen hier sofort.</p>
         <section id="table" aria-label="Zeichentisch">
             <canvas id="paint-canvas" width="1600" height="1000" aria-label="Leinwand – hier zeichnen">
             </canvas>
@@ -244,10 +270,9 @@
                         Zum Mitzeichnen
                     </label>
                 </div>
-                <button id="invite">
-                    Einmal-Link erstellen
-                </button>
-                <input id="link" aria-label="Einladungslink" readonly hidden>
+                <p id="invite-hint"></p><input id="link" aria-label="Einladungslink" readonly>
+                <div class="dialog-actions"><button id="invite">Link kopieren</button><a id="open-live" target="_blank" rel="noopener">Live-Ansicht öffnen ↗</a>
+                <button popovertarget="invitation" popovertargetaction="hide">Fertig</button></div>
             </fieldset>
         </section>
         <output id="feedback" class="toast" role="status"></output>

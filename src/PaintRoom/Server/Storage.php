@@ -29,6 +29,20 @@ final readonly class Storage
             digest TEXT PRIMARY KEY, account INTEGER NOT NULL, expires INTEGER NOT NULL
         )');
         $this->write(function (): void {
+            if (!$this->query("SELECT 1 FROM pragma_table_info('invitations') WHERE name='expires'")->fetchColumn()) {
+                $this->query('ALTER TABLE invitations ADD COLUMN expires INTEGER');
+                $this->query('UPDATE invitations SET expires=?',[time()+604800]);
+            }
+            $this->query('CREATE TABLE IF NOT EXISTS visits(account INTEGER NOT NULL,room TEXT NOT NULL,visited INTEGER NOT NULL,PRIMARY KEY(account,room))');
+            $this->query('CREATE TABLE IF NOT EXISTS presence(room TEXT PRIMARY KEY,artists INTEGER NOT NULL,viewers INTEGER NOT NULL)');
+            $this->query('CREATE TABLE IF NOT EXISTS previews(room TEXT PRIMARY KEY,created INTEGER NOT NULL,image TEXT NOT NULL)');
+            $this->query('CREATE TABLE IF NOT EXISTS email_accounts(email TEXT PRIMARY KEY,account INTEGER NOT NULL UNIQUE,password TEXT)');
+            $this->query('CREATE TABLE IF NOT EXISTS email_tokens(email TEXT NOT NULL,kind TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,
+                expires INTEGER NOT NULL,issued INTEGER NOT NULL,name TEXT NOT NULL,password TEXT,PRIMARY KEY(email,kind))');
+            $this->query('CREATE TABLE IF NOT EXISTS login_attempts(email TEXT PRIMARY KEY, started INTEGER NOT NULL, attempts INTEGER NOT NULL)');
+            $this->query('CREATE TABLE IF NOT EXISTS linked_providers(provider TEXT NOT NULL,subject TEXT NOT NULL,account INTEGER NOT NULL,PRIMARY KEY(provider,subject))');
+        });
+        $this->write(function (): void {
             if ($this->query("SELECT 1 FROM pragma_table_info('artists') WHERE name='last_active'")->fetchColumn() === false) {
                 $this->db->exec("ALTER TABLE artists ADD COLUMN last_active INTEGER NOT NULL DEFAULT 0;
                     UPDATE artists SET palette='[]',color='' WHERE role='viewer'");
@@ -132,28 +146,54 @@ final readonly class Storage
         return $this->signInWithProvider('github', (string) $githubId, $name);
     }
 
-    public function signInWithProvider(string $provider, string $subject, string $name): string
+    public function signInWithProvider(string $provider, string $subject, string $name, ?string $verifiedEmail = null): string
     {
-        return $this->write(function () use ($provider, $subject, $name): string {
-            if ($provider === 'github') {
-                $account = $this->query('INSERT INTO accounts(github_id, name) VALUES (?, ?)
-                    ON CONFLICT(github_id) DO UPDATE SET name=excluded.name RETURNING id', [$subject, $name]);
-            } else {
-                $account = $this->query('INSERT INTO accounts(social_provider, social_subject, name) VALUES (?, ?, ?)
-                    ON CONFLICT(social_provider, social_subject) DO UPDATE SET name=excluded.name RETURNING id',
-                    [$provider, $subject, $name]);
+        return $this->write(fn(): string => $this->providerSession($provider,$subject,$name,$verifiedEmail));
+    }
+
+    /** Called inside the identity transaction, including after an email challenge. */
+    public function providerSession(string $provider,string $subject,string $name,?string $verifiedEmail): string
+    {
+        $linked = $this->query('SELECT account FROM linked_providers WHERE provider=? AND subject=?',[$provider,$subject])->fetchColumn();
+        if (is_int($linked)) {
+            return $this->session($linked);
+        }
+        if ($verifiedEmail !== null) {
+            $email = strtolower($verifiedEmail);
+            $owner = $this->query('SELECT account FROM email_accounts WHERE email=?',[$email])->fetchColumn();
+            $existing = $this->query('SELECT id FROM accounts WHERE social_provider=? AND social_subject=?',[$provider,$subject])->fetchColumn();
+            if (is_int($owner) && ($existing === false || $owner === $existing)) {
+                $this->query('INSERT INTO linked_providers VALUES(?,?,?)',[$provider,$subject,$owner]);
+                return $this->session($owner);
             }
-            $id = $account->fetchColumn();
-            $account->closeCursor();
-            if (!is_int($id)) {
-                throw new \RuntimeException('Unable to resolve local account.');
-            }
-            $token = bin2hex(random_bytes(32));
-            $this->query('DELETE FROM sessions WHERE expires<=?', [time()]);
-            $this->query('INSERT INTO sessions(digest, expires, account) VALUES (?, ?, ?)',
-                [hash('sha256', $token), time() + 86400, $id]);
-            return $token;
-        });
+        }
+        if ($provider === 'github') {
+            $account = $this->query('INSERT INTO accounts(github_id, name) VALUES (?, ?)
+                ON CONFLICT(github_id) DO UPDATE SET name=excluded.name RETURNING id', [$subject, $name]);
+        } else {
+            $account = $this->query('INSERT INTO accounts(social_provider, social_subject, name) VALUES (?, ?, ?)
+                ON CONFLICT(social_provider, social_subject) DO UPDATE SET name=excluded.name RETURNING id',
+                [$provider, $subject, $name]);
+        }
+        $id = $account->fetchColumn();
+        $account->closeCursor();
+        if (!is_int($id)) {
+            throw new \RuntimeException('Unable to resolve local account.');
+        }
+        if ($verifiedEmail !== null) {
+            $this->query('INSERT OR IGNORE INTO linked_providers VALUES(?,?,?)',[$provider,$subject,$id]);
+            $this->query('INSERT OR IGNORE INTO email_accounts(email,account) VALUES(?,?)',[strtolower($verifiedEmail),$id]);
+        }
+        return $this->session($id);
+    }
+
+    public function session(int $id): string
+    {
+        $token = bin2hex(random_bytes(32));
+        $this->query('DELETE FROM sessions WHERE expires<=?', [time()]);
+        $this->query('INSERT INTO sessions(digest, expires, account) VALUES (?, ?, ?)',
+            [hash('sha256', $token), time() + 86400, $id]);
+        return $token;
     }
 
     /** @return array{id: int, name: string, superadmin: bool}|null */

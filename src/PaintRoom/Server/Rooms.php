@@ -27,9 +27,30 @@ final readonly class Rooms
     public function visible(array $actor): array
     {
         /** @var list<array<string,mixed>> $rows */
-        $rows = $this->db->query('SELECT r.id,r.title,r.public FROM rooms r WHERE r.public=1 OR r.owner=?
+        $rows = $this->db->query('SELECT r.id,r.title,r.public,r.owner, (SELECT name FROM accounts WHERE id=r.owner) AS creator,
+            (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,
+            (SELECT role FROM artists WHERE room=r.id AND account=?) AS membership FROM rooms r WHERE r.public=1 OR r.owner=?
             OR CAST(? AS INTEGER)=1 OR EXISTS(SELECT 1 FROM artists a WHERE a.room=r.id AND a.account=? AND a.role<>\'observer\') ORDER BY r.title,r.id',
-            [$actor['id'], (int)$actor['superadmin'], $actor['id']])->fetchAll(\PDO::FETCH_ASSOC);
+            [$actor['id'],$actor['id'], (int)$actor['superadmin'], $actor['id']])->fetchAll(\PDO::FETCH_ASSOC);
+        return $rows;
+    }
+
+    /** @param Actor|null $actor
+     * @return list<array<string,mixed>>
+     */
+    public function directory(?array $actor): array
+    {
+        $id = $actor['id'] ?? -1;
+        /** @var list<array<string,mixed>> $rows */
+        $rows = $this->db->query("SELECT r.id,r.title,r.public,owner.name AS creator,
+            CASE WHEN r.owner=? OR CAST(? AS INTEGER)=1 THEN 'admin' WHEN a.role='observer' THEN NULL
+                 WHEN r.id='main' AND CAST(? AS INTEGER)>0 THEN 'artist' ELSE a.role END AS role,
+            (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,v.visited,
+            COALESCE(p.artists,0) AS artists,COALESCE(p.viewers,0) AS viewers
+            FROM rooms r LEFT JOIN accounts owner ON r.owner=owner.id LEFT JOIN artists a ON a.room=r.id AND a.account=?
+            LEFT JOIN visits v ON v.room=r.id AND v.account=? LEFT JOIN presence p ON p.room=r.id
+            WHERE r.public=1 OR r.owner=? OR CAST(? AS INTEGER)=1 OR a.role IN ('artist','viewer')
+            ORDER BY v.visited DESC,r.title,r.id",[$id,(int)($actor['superadmin'] ?? false),$id,$id,$id,$id,(int)($actor['superadmin'] ?? false)])->fetchAll(\PDO::FETCH_ASSOC);
         return $rows;
     }
 
@@ -69,7 +90,7 @@ final readonly class Rooms
             throw new DomainException('Only a room admin can invite artists or viewers.');
         }
         $token = bin2hex(random_bytes(24));
-        $this->db->query('INSERT INTO invitations VALUES(?,?,?)',[hash('sha256',$token),$room,$role]);
+        $this->db->query('INSERT INTO invitations(digest,room,role,expires) VALUES(?,?,?,?)',[hash('sha256',$token),$room,$role,time()+604800]);
         return $token;
     }
 
@@ -78,16 +99,24 @@ final readonly class Rooms
     {
         return $this->db->write(function () use ($actor,$token): string {
             $hash = hash('sha256',$token);
-            $row = $this->db->query('SELECT room,role FROM invitations WHERE digest=?',[$hash])->fetch(\PDO::FETCH_ASSOC);
+            $row = $this->db->query('SELECT room,role FROM invitations WHERE digest=? AND expires>?',[$hash,time()])->fetch(\PDO::FETCH_ASSOC);
             if (!is_array($row) || !is_string($row['room']) || !is_string($row['role'])) {
                 throw new DomainException('Invitation is invalid or already used.');
             }
             $this->db->query("INSERT OR IGNORE INTO artists(room,account,role,color,palette) VALUES(?,?,?,'','[]')",
                 [$row['room'],$actor['id'],$row['role']]);
             $this->db->query("UPDATE artists SET role=? WHERE room=? AND account=? AND role<>'artist'",[$row['role'],$row['room'],$actor['id']]);
-            $this->db->query('DELETE FROM invitations WHERE digest=?',[$hash]);
+            if ($row['role'] === 'viewer') {
+                $this->db->query('DELETE FROM invitations WHERE digest=?',[$hash]);
+            }
             return $row['room'];
         });
+    }
+
+    public function liveTitle(string $room): ?string
+    {
+        $title = $this->db->query('SELECT title FROM rooms WHERE id=? AND public IN (1,2)',[$room])->fetchColumn();
+        return is_string($title) ? $title : null;
     }
 
     /** @return Rules */
