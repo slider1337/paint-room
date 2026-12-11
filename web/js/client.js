@@ -262,8 +262,6 @@ function receive({path,data}) {
     }
     case 'text': manage.error(data.text); if (!element('management').hidden) send('room/state'); notify(data.text); status.value=data.text; submit.disabled=false; break;
     case 'user/login': {
-        const invitation=sessionStorage.getItem('invitation');
-        if (invitation) { sessionStorage.removeItem('invitation'); history.replaceState(null,'','/'); send('room/redeem',{token:invitation}); }
         online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; saved=0; replaying=true; repaint();
         send('room/list'); send('room/state'); form.hidden=true; room.hidden= !element('management').hidden;
         if (sessionStorage.getItem('snapshot-created')===roomId) {sessionStorage.removeItem('snapshot-created');notify('Neuer Raum aus dem Zwischenstand angelegt.');}
@@ -288,7 +286,7 @@ function receive({path,data}) {
     }
 }
 
-let retryTimer, retryDelay=1000, interrupted=false;
+let retryTimer, retryDelay=1000, interrupted=false, connecting=false;
 function reconnect() {
     canDraw=false;gesture=null;pinch=null;touches.clear();pending.length=0;repaint();
     manage.disconnect();elToolbar(true);
@@ -303,8 +301,10 @@ function connected() {
     element('network-status').value='Wieder verbunden.';
     setTimeout(()=>{if (!interrupted) element('network-status').value='';},2000);
 }
-window.addEventListener('online',()=>{if (interrupted && !socket?.readyState) return; if (interrupted) {clearTimeout(retryTimer);enterRoom();}});
+window.addEventListener('online',()=>{if (interrupted) {clearTimeout(retryTimer);enterRoom();}});
 async function enterRoom() {
+    if (connecting || (interrupted && socket && socket.readyState<WebSocket.CLOSING)) return;
+    connecting=true;
     submit.disabled = true;
     try {
         if (location.hash==='#confirm-facebook') {
@@ -352,7 +352,21 @@ async function enterRoom() {
             emailEntry();
             return;
         }
-        if (!query.has('room') && !sessionStorage.getItem('invitation')) {
+        const invitation=sessionStorage.getItem('invitation');
+        if (invitation) {
+            const reply=await fetch('/auth/invitation',{method:'POST',body:new URLSearchParams({token:invitation})});
+            if (reply.ok) {
+                sessionStorage.removeItem('invitation');
+                location.replace('/?room='+encodeURIComponent((await reply.json()).id));
+            } else if (reply.status===410) {
+                sessionStorage.removeItem('invitation');
+                history.replaceState(null,'','/');
+                await overview(account);
+                element('directory-error').value=await reply.text();
+            } else throw new Error();
+            return;
+        }
+        if (!query.has('room')) {
             if (sessionStorage.getItem('return-room')) afterLogin();
             else await overview(account);
             return;
@@ -371,7 +385,7 @@ async function enterRoom() {
         submit.textContent = 'Erneut versuchen';
         submit.disabled = false;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
-    }
+    } finally {connecting=false;}
 }
 
 document.querySelector('#logout').onclick = async () => {

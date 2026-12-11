@@ -43,6 +43,19 @@ final readonly class Auth
                 $this->storage->account($session, $this->adminId), JSON_THROW_ON_ERROR
             ));
         }
+        if ($path==='/auth/invitation' && $request->method()==='POST') {
+            $actor=$this->storage->account($session,$this->adminId);
+            if ($actor===null || $request->header('origin')!==$this->origin) {
+                return new Response(403);
+            }
+            $token=$request->post('token');
+            try {
+                $id=(new Rooms($this->storage))->redeem($actor,is_string($token) ? $token : '');
+                return new Response(200,['Content-Type'=>'application/json'],json_encode(['id'=>$id],JSON_THROW_ON_ERROR));
+            } catch (\DomainException) {
+                return new Response(410,[],'Diese Einladung ist abgelaufen oder ungültig.');
+            }
+        }
         if ($path === '/auth/rooms' && in_array($request->method(),['GET','POST'],true)) {
             $actor = $this->storage->account($session,$this->adminId);
             $rooms = new Rooms($this->storage);

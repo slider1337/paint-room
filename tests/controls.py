@@ -151,15 +151,19 @@ def check_live(browser, url, web):
     page.close()
 
 
-def check_offline(browser, url):
+def check_offline(browser, server):
+    url = f"http://127.0.0.1:{server.server_port}"
     context = browser.new_context()
     page = context.new_page()
     page.goto(url)
     page.evaluate("navigator.serviceWorker.ready")
     page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
     page.evaluate("""localStorage.setItem('paint-room-overview',JSON.stringify({until:Date.now()+10000,titles:['Letztes Atelier']}))""")
+    # Stop the real origin too. Chromium can give its service worker a separate network context.
+    server.shutdown()
+    server.server_close()
     context.set_offline(True)
-    page.reload()
+    page.goto(url + "/?source=offline-check")
     expect(page.get_by_role("heading", name="Du bist offline")).to_be_visible()
     expect(page.locator("#last-rooms")).to_contain_text("Letztes Atelier")
     context.close()
@@ -176,6 +180,6 @@ if __name__ == "__main__":
                 check_controls(browser, f"http://127.0.0.1:{server.server_port}", width)
                 print(f"{width} px OK")
             check_live(browser, f"http://127.0.0.1:{server.server_port}", web)
-            check_offline(browser, f"http://127.0.0.1:{server.server_port}")
+            check_offline(browser, server)
             browser.close()
         server.shutdown()
