@@ -13,6 +13,9 @@ final class Room
     /** @var array<int, array{account: int, name: string, send: Closure(string): void}> */
     private array $members = [];
 
+    /** @var array<int,float> */
+    private array $lastCursor = [];
+
     private readonly Rooms $rooms;
 
     public function __construct(private readonly Storage $storage, private readonly string $roomId = 'main')
@@ -43,7 +46,7 @@ final class Room
         }
         try {
             if ($path === 'user/login') {
-                $this->rooms->join($this->roomId,$actor);
+                $this->rooms->join($this->roomId,$actor,array_column($this->members,'account'));
                 $this->login($id, $actor['id'], $actor['name'], $send);
                 return;
             }
@@ -90,6 +93,23 @@ final class Room
             $send(self::message('text',['text' => $error->getMessage()]));
             return;
         }
+        if ($path === 'cursor' && $role !== 'viewer' && ($point = Stroke::point($data)) !== null) {
+            $now = microtime(true);
+            if ($now - ($this->lastCursor[$id] ?? 0) >= 1 / 30) {
+                $this->lastCursor[$id] = $now;
+                $this->broadcast($id,self::message('cursor',$point + ['account'=>$actor['id']]));
+            }
+            return;
+        }
+        if (($path === 'paint/undo' || $path === 'paint/redo') && $role !== 'viewer') {
+            if ($this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo')) {
+                $this->broadcast(null,self::message('paint/clear'));
+                foreach ($this->storage->picture($this->roomId) as $frame) {
+                    $this->broadcast(null,$frame);
+                }
+            }
+            return;
+        }
         if ($path === 'paint/clear' && $role === 'admin') {
             $this->storage->clear($this->roomId);
             $this->broadcast(null, self::message('paint/clear'));
@@ -99,14 +119,30 @@ final class Room
                 || (array_key_exists('color',$data) && $data['color'] !== $color)) {
                 return;
             }
+            $extra = [];
+            $gesture = $data['gesture'] ?? null;
+            if ($gesture !== null) {
+                $width = $data['width'] ?? null;
+                if (!is_string($gesture) || !preg_match('/^[a-zA-Z0-9-]{1,64}$/D',$gesture)
+                    || !in_array($width,[2,4,8,14,24],true)) {
+                    return;
+                }
+                $extra = ['account'=>$actor['id'],'gesture'=>$gesture,'width'=>$width];
+            } elseif (!in_array($stroke->tool,['brush','pencil'],true)) {
+                return;
+            }
             $paint = self::message('paint', [
                 'username' => $this->members[$id]['name'],
                 'type' => $stroke->tool,
                 'color' => $color,
                 'positionStart' => $stroke->start,
                 'positionEnd' => $stroke->end,
-            ]);
-            $this->storage->append($this->roomId, $paint);
+            ] + $extra);
+            if (is_string($gesture)) {
+                $this->storage->record($this->roomId,$actor['id'],$gesture,$paint);
+            } else {
+                $this->storage->append($this->roomId,$paint);
+            }
             $this->broadcast(null, $paint);
         }
     }
@@ -140,8 +176,9 @@ final class Room
         }
         $name = $this->members[$id]['name'];
         $account = $this->members[$id]['account'];
-        unset($this->members[$id]);
+        unset($this->members[$id],$this->lastCursor[$id]);
         if (!in_array($account, array_column($this->members, 'account'), true)) {
+            $this->rooms->depart($this->roomId,$account);
             $this->broadcast($id, self::message('user/remove', ['username' => $name, 'account' => $account]));
         }
     }

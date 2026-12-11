@@ -29,6 +29,21 @@ final readonly class Storage
             digest TEXT PRIMARY KEY, account INTEGER NOT NULL, expires INTEGER NOT NULL
         )');
         $this->write(function (): void {
+            if ($this->query("SELECT 1 FROM pragma_table_info('artists') WHERE name='last_active'")->fetchColumn() === false) {
+                $this->db->exec("ALTER TABLE artists ADD COLUMN last_active INTEGER NOT NULL DEFAULT 0;
+                    UPDATE artists SET palette='[]',color='' WHERE role='viewer'");
+                $rooms = new Rooms($this);
+                foreach ($this->query('SELECT id FROM rooms')->fetchAll(PDO::FETCH_COLUMN) as $room) {
+                    if (is_string($room)) {
+                        $rooms->migratePalette($room);
+                    }
+                }
+            }
+            $this->db->exec('CREATE TABLE IF NOT EXISTS actions (
+                seq INTEGER PRIMARY KEY, room TEXT NOT NULL, account INTEGER NOT NULL, gesture TEXT NOT NULL,
+                undone INTEGER NOT NULL DEFAULT 0, UNIQUE(room,account,gesture))');
+        });
+        $this->write(function (): void {
             if ($this->query("SELECT 1 FROM pragma_table_info('accounts') WHERE name='social_provider'")->fetchColumn() !== false) {
                 return;
             }
@@ -74,15 +89,38 @@ final readonly class Storage
         $this->db->prepare('INSERT INTO strokes(room,frame) VALUES (?,?)')->execute([$room, $frame]);
     }
 
+    public function record(string $room, int $account, string $gesture, string $frame): void
+    {
+        $this->write(function () use ($room,$account,$gesture,$frame): void {
+            $new = $this->query('INSERT OR IGNORE INTO actions(room,account,gesture) VALUES(?,?,?)',[$room,$account,$gesture])->rowCount();
+            if ($new > 0) {
+                // Invalidate this artist's redo branch when starting a different action.
+                $this->query('UPDATE actions SET undone=2 WHERE room=? AND account=? AND undone=1',[$room,$account]);
+            }
+            $this->append($room,$frame);
+        });
+    }
+
+    public function history(string $room, int $account, bool $redo): bool
+    {
+        $order = $redo ? 'ASC' : 'DESC';
+        return $this->query("UPDATE actions SET undone=? WHERE seq=(SELECT seq FROM actions
+            WHERE room=? AND account=? AND undone=? ORDER BY seq $order LIMIT 1)",
+            [(int)!$redo,$room,$account,(int)$redo])->rowCount() > 0;
+    }
+
     public function clear(string $room): void
     {
-        $this->db->prepare('DELETE FROM strokes WHERE room=?')->execute([$room]);
+        $this->write(function () use ($room): void {
+            $this->query('DELETE FROM strokes WHERE room=?',[$room]);
+            $this->query('DELETE FROM actions WHERE room=?',[$room]);
+        });
     }
 
     /** @return iterable<string> */
     public function picture(string $room): iterable
     {
-        $query = $this->db->prepare('SELECT frame FROM strokes WHERE room=? ORDER BY seq');
+        $query = $this->db->prepare("SELECT frame FROM strokes s WHERE room=? AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.room=s.room AND a.account=json_extract(CASE WHEN json_valid(s.frame) THEN s.frame END, '$.data.account') AND a.gesture=json_extract(CASE WHEN json_valid(s.frame) THEN s.frame END, '$.data.gesture') AND a.undone<>0) ORDER BY seq");
         $query->execute([$room]);
         while (is_string($frame = $query->fetchColumn())) {
             yield $frame;

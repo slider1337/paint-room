@@ -8,11 +8,14 @@ use DomainException;
 
 /**
  * @phpstan-type Actor array{id:int,name:string,superadmin:bool}
- * @phpstan-type Rules array{pencil:bool,brush:bool,change:bool,exclusive:bool,size:int}
+ * @phpstan-type Rules array{pencil:bool,brush:bool,change:bool,exclusive:bool,size:int,line:bool,shape:bool,eraser:bool}
  */
 final readonly class Rooms
 {
-    private const DEFAULTS = ['pencil' => true, 'brush' => true, 'change' => true, 'exclusive' => false, 'size' => 0];
+    private const DEFAULTS = ['pencil' => true, 'brush' => true, 'change' => true, 'exclusive' => true, 'size' => 3, 'line' => true, 'shape' => true, 'eraser' => true];
+
+    public const COLORS = ['#2e9e4f','#3c8dde','#f2c230','#d7362b','#f06a3b','#e25c9a',
+        '#c98a1b','#7a4e2d','#2a2622','#7a3fb8','#138a7e','#5b6b7a'];
 
     public function __construct(private Storage $db)
     {
@@ -79,7 +82,8 @@ final readonly class Rooms
             if (!is_array($row) || !is_string($row['room']) || !is_string($row['role'])) {
                 throw new DomainException('Invitation is invalid or already used.');
             }
-            $this->assign($row['room'],$actor['id'],$row['role']);
+            $this->db->query("INSERT OR IGNORE INTO artists(room,account,role,color,palette) VALUES(?,?,?,'','[]')",
+                [$row['room'],$actor['id'],$row['role']]);
             $this->db->query("UPDATE artists SET role=? WHERE room=? AND account=? AND role<>'artist'",[$row['role'],$row['room'],$actor['id']]);
             $this->db->query('DELETE FROM invitations WHERE digest=?',[$hash]);
             return $row['room'];
@@ -107,49 +111,88 @@ final readonly class Rooms
             }
         }
         $size = $rules['size'] ?? null;
-        if (!is_int($size) || $size < 0 || $size > 16) {
-            throw new DomainException('Choose a palette size between 0 and 16.');
+        foreach (['line','shape','eraser'] as $key) {
+            $rules[$key] ??= true;
+            if (!is_bool($rules[$key])) {
+                throw new DomainException('Ungültige Werkzeugfreigabe.');
+            }
+        }
+        $rules['pencil'] = true;
+        if (!is_int($size) || $size < 0 || $size > ($rules['exclusive'] ? 3 : 6)) {
+            throw new DomainException('Höchstens sechs Farben pro Person, bei eindeutigen Farben höchstens drei.');
         }
         $this->db->write(function () use ($room,$rules,$size): void {
             $this->db->query('UPDATE rooms SET settings=? WHERE id=?',[json_encode(array_intersect_key($rules,self::DEFAULTS),JSON_THROW_ON_ERROR),$room]);
-            $used = [];
-            foreach ($this->db->query('SELECT account,color,palette FROM artists WHERE room=? ORDER BY account',[$room])->fetchAll(\PDO::FETCH_ASSOC) as $row) {
-                /** @var array{account:int,color:string,palette:string} $row */
-                /** @var list<string> $old */
-                $old = json_decode($row['palette'],true,flags: JSON_THROW_ON_ERROR);
-                $palette = [];
-                foreach (array_unique([$row['color'], ...$old]) as $color) {
-                    if ((!$rules['exclusive'] || !isset($used[$color])) && count($palette) < max(1,$size)) {
-                        $palette[] = $color;
-                        $used[$color] = true;
-                    }
-                }
-                $this->fill($palette,$used,$size);
-                $this->db->query('UPDATE artists SET color=?,palette=? WHERE room=? AND account=?',
-                    [$palette[0],json_encode($palette,JSON_THROW_ON_ERROR),$room,$row['account']]);
-            }
+            $this->redistribute($room, $size, $rules['exclusive'] === true);
         });
+    }
+
+    public function migratePalette(string $room): void
+    {
+        $rules = $this->rules($room);
+        $rules['pencil'] = true;
+        $rules['size'] = min($rules['size'], $rules['exclusive'] ? 3 : 6);
+        $this->db->query('UPDATE rooms SET settings=? WHERE id=?',[json_encode($rules,JSON_THROW_ON_ERROR),$room]);
+        $this->redistribute($room, $rules['size'], $rules['exclusive'], true);
+    }
+
+    private function redistribute(string $room, int $size, bool $exclusive, bool $migration = false): void
+    {
+        /** @var list<array{account:int,color:string,palette:string}> $rows */
+        $rows = $this->db->query("SELECT account,color,palette FROM artists WHERE room=? AND role<>'viewer' ORDER BY account",[$room])->fetchAll(\PDO::FETCH_ASSOC);
+        $taken = [];
+        $reserved = [];
+        // Reserve existing colors for their owners before filling any gaps.
+        foreach ($rows as $row) {
+            /** @var list<string> $old */
+            $old = json_decode($row['palette'],true,flags: JSON_THROW_ON_ERROR);
+            $keep = [];
+            foreach (array_unique(array_map('strtolower',[$row['color'], ...$old])) as $color) {
+                if (in_array($color,self::COLORS,true) && (!$exclusive || !isset($taken[$color])) && count($keep) < max(1,$size)) {
+                    $keep[] = $color;
+                    $taken[$color] = true;
+                }
+            }
+            $reserved[$row['account']] = $keep;
+        }
+        foreach ($rows as $row) {
+            $palette = $reserved[$row['account']];
+            $palette = $this->fill($palette,$taken,$size,$migration);
+            $this->db->query('UPDATE artists SET color=?,palette=? WHERE room=? AND account=?',
+                [$palette[0],json_encode($palette,JSON_THROW_ON_ERROR),$room,$row['account']]);
+        }
     }
 
     /** @param list<string> $palette
      * @param array<string,bool> $used
+     * @param list<string> $inactive
+     * @return non-empty-list<string>
      */
-    private function fill(array &$palette, array &$used, int $size): void
+    private function fill(array $palette, array &$used, int $size, bool $random = false, array $inactive = []): array
     {
-        while (count($palette) < max(1,$size)) {
-            $color = sprintf('#%06x',random_int(0,0xdddddd));
-            if (!isset($used[$color])) {
-                $palette[] = $color;
-                $used[$color] = true;
+        do {
+            if ($palette !== [] && count($palette) >= $size) {
+                break;
             }
-        }
+            $available = array_values(array_diff(self::COLORS, array_keys($used), $palette));
+            if ($available === []) {
+                $available = array_values(array_diff($inactive,$palette));
+            }
+            if ($available === []) {
+                $available = array_values(array_diff(self::COLORS,$palette));
+            }
+            $color = $available[$random ? array_rand($available) : 0];
+            $palette[] = $color;
+            $used[$color] = true;
+        } while (count($palette) < $size);
+        return $palette;
     }
 
     /** @return list<string> */
     private function colors(string $room, int $except): array
     {
         $colors = [];
-        foreach ($this->db->query('SELECT palette FROM artists WHERE room=? AND account<>?',[$room,$except])->fetchAll(\PDO::FETCH_COLUMN) as $json) {
+        foreach ($this->db->query("SELECT palette FROM artists WHERE room=? AND role<>'viewer' AND account<>?",[$room,$except])->fetchAll(\PDO::FETCH_COLUMN) as $json) {
             /** @var list<string> $palette */
             $palette = json_decode(is_string($json) ? $json : '[]',true,flags: JSON_THROW_ON_ERROR);
             array_push($colors,...$palette);
@@ -157,25 +200,61 @@ final readonly class Rooms
         return $colors;
     }
 
-    private function assign(string $room, int $id, string $role): void
+    /** @param list<int> $online */
+    private function assign(string $room, int $id, string $role, array $online = []): void
     {
-        if ($this->color($room,$id) !== null) {
+        $rules = $this->rules($room);
+        $size = max(1,$rules['size']);
+        $json = $this->db->query('SELECT palette FROM artists WHERE room=? AND account=?',[$room,$id])->fetchColumn();
+        /** @var list<string> $palette */
+        $palette = is_string($json) ? json_decode($json,true,flags: JSON_THROW_ON_ERROR) : [];
+        if (is_string($json) && ($role === 'viewer' || count($palette) >= $size)) {
             return;
         }
         $used = array_fill_keys($this->colors($room,$id),true);
-        $palette = [];
-        $this->fill($palette,$used,$this->rules($room)['size']);
-        $this->db->query('INSERT INTO artists VALUES(?,?,?,?,?)',[$room,$id,$role,$palette[0],json_encode($palette,JSON_THROW_ON_ERROR)]);
+        $inactive = [];
+        $donors = [];
+        if ($role !== 'viewer' && $rules['exclusive'] && count($used) + $size > count(self::COLORS)) {
+            /** @var list<array{account:int,color:string,palette:string}> $rows */
+            $rows = $this->db->query("SELECT account,color,palette FROM artists WHERE room=? AND account<>? AND role<>'viewer' ORDER BY last_active,account",[$room,$id])->fetchAll(\PDO::FETCH_ASSOC);
+            $occupied = [];
+            foreach ($rows as $row) {
+                /** @var list<string> $old */
+                $old = json_decode($row['palette'],true,flags: JSON_THROW_ON_ERROR);
+                if (in_array($row['account'],$online,true)) {
+                    array_push($occupied,...$old);
+                } else {
+                    $donors[$row['account']] = [$old,$row['color']];
+                    array_push($inactive,...$old);
+                }
+            }
+            $inactive = array_values(array_diff($inactive,$occupied));
+        }
+        $palette = $role === 'viewer' ? [] : $this->fill($palette,$used,$size,false,$inactive);
+        foreach ($donors as $account => [$old,$current]) {
+            $remaining = array_values(array_diff($old,array_intersect($palette,$inactive)));
+            if ($remaining !== $old) {
+                $color = in_array($current,$remaining,true) ? $current : ($remaining[0] ?? '');
+                $this->db->query('UPDATE artists SET palette=?,color=? WHERE room=? AND account=?',
+                    [json_encode($remaining,JSON_THROW_ON_ERROR),$color,$room,$account]);
+            }
+        }
+        $this->db->query('INSERT INTO artists(room,account,role,color,palette) VALUES(?,?,?,?,?) ON CONFLICT(room,account) DO UPDATE SET color=excluded.color,palette=excluded.palette',[$room,$id,$role,$palette[0] ?? '',json_encode($palette,JSON_THROW_ON_ERROR)]);
     }
 
-    /** @param Actor $actor */
-    public function join(string $room, array $actor): void
+    /** @param Actor $actor
+     * @param list<int> $online
+     */
+    public function join(string $room, array $actor, array $online = []): void
     {
         $role = $this->role($room,$actor) ?? throw new DomainException('Room access denied.');
         // Elevated access is evaluated each time, never persisted as a membership grant.
-        if ($this->color($room,$actor['id']) === null) {
-            $this->db->write(fn () => $this->assign($room,$actor['id'],$role === 'admin' ? 'observer' : $role));
-        }
+        $this->db->write(fn () => $this->assign($room,$actor['id'],$role === 'admin' ? 'observer' : $role,$online));
+    }
+
+    public function depart(string $room, int $account): void
+    {
+        $this->db->query('UPDATE artists SET last_active=? WHERE room=? AND account=?',[time(),$room,$account]);
     }
 
     public function color(string $room, int $id): ?string
@@ -191,9 +270,9 @@ final readonly class Rooms
         $id = $actor['id'];
         $json = $this->db->query('SELECT palette FROM artists WHERE room=? AND account=?',[$room,$id])->fetchColumn();
         if (!is_string($json) || !$rules['change'] || !in_array($this->role($room,$actor),['artist','admin'],true)
-            || !preg_match('/^#[a-f0-9]{6}$/D',$color)
+            || !in_array($color,self::COLORS,true)
             || ($rules['size'] > 0 && !in_array($color,(array)json_decode($json,true),true))
-            || ($rules['exclusive'] && in_array($color,$this->colors($room,$id),true))) {
+            || ($rules['exclusive'] && $rules['size'] === 0 && $this->color($room,$id) !== $color && in_array($color,$this->colors($room,$id),true))) {
             throw new DomainException('This color is unavailable.');
         }
         $this->db->query('UPDATE artists SET color=?,palette=? WHERE room=? AND account=?',
@@ -204,7 +283,7 @@ final readonly class Rooms
     public function palettes(string $room): array
     {
         /** @var list<array<string,mixed>> $rows */
-        $rows = $this->db->query('SELECT account,name,color,palette FROM artists JOIN accounts ON accounts.id=account WHERE room=? ORDER BY name',[$room])->fetchAll(\PDO::FETCH_ASSOC);
+        $rows = $this->db->query("SELECT account,name,color,palette,CASE WHEN rooms.owner=account OR role='observer' THEN 'admin' ELSE role END AS role FROM artists JOIN accounts ON accounts.id=account JOIN rooms ON rooms.id=room WHERE room=? ORDER BY name",[$room])->fetchAll(\PDO::FETCH_ASSOC);
         return $rows;
     }
 }
