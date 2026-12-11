@@ -56,7 +56,28 @@ def check_controls(browser, url, width):
     page.keyboard.press("Escape")
     expect(page.locator("#create-panel")).to_be_hidden()
     page.locator("#ink").click()
+    page.get_by_role("radio", name="14 px", exact=True).focus()
+    page.keyboard.press("Space")
+    expect(page.locator("#pen")).to_be_visible()
     page.locator(".swatch-choice").filter(has_text="Sonnengelb").click()
+    if width == 390:
+        expect(page.locator("#pen")).to_be_hidden()
+        page.locator("#more-tools").click()
+        page.locator("#extras").get_by_role("button", name="Linie").click()
+    else:
+        page.locator("#tool-line").click()
+        page.locator("#plus").click()
+        expect(page.locator("#zoom output")).to_have_text("120 %")
+    page.keyboard.press("Escape")
+    bounds = page.locator("#table").bounding_box()
+    x, y = width / 2, bounds["y"] + bounds["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 25, y + 10)
+    page.mouse.up()
+    page.wait_for_function("document.querySelector('#tool-line').getAttribute('aria-pressed') === 'true'")
+    assert any(m["path"] == "paint" and m["data"]["type"] == "line"
+               and m["data"]["width"] == 14 for m in messages)
     page.locator("#menu").click()
     clear = page.locator("#clear")
     clear.click()

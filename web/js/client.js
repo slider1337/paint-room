@@ -65,6 +65,7 @@ let width = 8;
 let currentColor;
 let state;
 let saved = 0;
+let replaying = true;
 const online = new Map();
 const cursors = new Map();
 const picture = [];
@@ -222,7 +223,7 @@ function repaint() {
 
 function receive({path,data}) {
     switch (path) {
-    case 'room/state': updateRoom(data); break;
+    case 'room/state': replaying=false; updateRoom(data); break;
     case 'room/refresh': send('room/state'); break;
     case 'room/open': location.assign('/?room='+encodeURIComponent(data.id)); break;
     case 'room/invite':
@@ -242,7 +243,7 @@ function receive({path,data}) {
     case 'user/login': {
         const invitation=sessionStorage.getItem('invitation');
         if (invitation) { sessionStorage.removeItem('invitation'); history.replaceState(null,'','/'); send('room/redeem',{token:invitation}); }
-        online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; repaint();
+        online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; saved=0; replaying=true; repaint();
         send('room/list'); send('room/state'); form.hidden=true; room.hidden=false; break;
     }
     case 'user/add': online.set(data.account,data.username); send('room/state'); break;
@@ -250,11 +251,15 @@ function receive({path,data}) {
     case 'cursor': if (data.account!==accountId) { cursors.set(data.account,{...data,at:Date.now()}); placeCursors(); } break;
     case 'paint': {
         const index=pending.findIndex(s=>s.account===data.account && s.gesture===data.gesture && s.positionEnd.x===data.positionEnd.x && s.positionEnd.y===data.positionEnd.y);
+        const alreadyDrawn=index===0 && data.type!=='eraser' && !gesture?.preview;
         if (index>=0) pending.splice(index,1);
         picture.push(data);
-        if (data.type==='eraser' || pending.length || index>=0 || gesture?.preview) repaint();
-        else draw(data);
-        saved=Date.now(); break;
+        if (!alreadyDrawn) {
+            if (data.type==='eraser' || pending.length || index>=0 || gesture?.preview) repaint();
+            else draw(data);
+        }
+        if (!replaying) saved=Date.now();
+        break;
     }
     case 'paint/clear': picture.length=pending.length=0; gesture=null; repaint(); break;
     }
@@ -330,7 +335,12 @@ element('clear').onclick = () => {
     clearDialog.showModal();
 };
 clearDialog.addEventListener('close', () => {
-    if (clearDialog.returnValue === 'clear' && !element('clear').hidden) send('paint/clear');
+    if (element('clear').hidden) return;
+    if (clearDialog.returnValue === 'clear') send('paint/clear');
+    else {
+        element('actions').showPopover();
+        element('clear').focus();
+    }
 });
 
 element('rooms').onchange = event => location.assign('/?room=' + encodeURIComponent(event.target.value));
@@ -419,7 +429,7 @@ function placeCursors() {
         marker.style.top=Math.max(0,Math.min(table.height-marker.offsetHeight,y))+'px';
         marker.onclick=()=>setView(zoom,pan.x+table.width/2-x,pan.y+table.height/2-y);
     }
-    for (const marker of overlay.children) if (!cursors.has(Number(marker.id.slice(7)))) marker.remove();
+    for (const marker of [...overlay.children]) if (!cursors.has(Number(marker.id.slice(7)))) marker.remove();
 }
 setInterval(()=>{if (!room.hidden) {placeCursors();presence();}},1000);
 function publish(end) {
@@ -464,7 +474,8 @@ canvas.onpointermove=event=>{
     if (gesture?.pointer!==event.pointerId) return;
     gesture.moved=true;
     if (gesture.tool==='line' || gesture.tool==='shape') {
-        gesture.preview={...gesture,type:gesture.tool,gesture:gesture.id,positionStart:gesture.start,positionEnd:end};
+        gesture.preview={type:gesture.tool,gesture:gesture.id,color:gesture.color,width:gesture.width,
+            account:accountId,positionStart:gesture.start,positionEnd:end};
         repaint();
     } else publish(end);
 };
