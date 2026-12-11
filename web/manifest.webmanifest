@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Paint Room",
+  "short_name": "Paint Room",
+  "description": "Gemeinsam auf einer Leinwand zeichnen – live, im Browser oder als App.",
+  "lang": "de",
+  "dir": "ltr",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#EFE8DA",
+  "theme_color": "#FBF8F1",
+  "categories": ["productivity", "entertainment", "education"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "screenshots": [
+    { "src": "/screenshots/desktop-zeichenraum.png", "sizes": "1440x900", "type": "image/png", "form_factor": "wide", "label": "Zeichenraum mit Live-Cursorn" },
+    { "src": "/screenshots/mobile-zeichenraum.png", "sizes": "390x844", "type": "image/png", "form_factor": "narrow", "label": "Zeichnen auf dem Smartphone" }
+  ],
+  "shortcuts": [
+    { "name": "Meine Räume", "url": "/?view=raeume", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Neuer Raum", "url": "/?view=neu", "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

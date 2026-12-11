@@ -33,6 +33,9 @@ final readonly class Storage
                 $this->query('ALTER TABLE invitations ADD COLUMN expires INTEGER');
                 $this->query('UPDATE invitations SET expires=?',[time()+604800]);
             }
+            $this->query('CREATE TABLE IF NOT EXISTS snapshots(id INTEGER PRIMARY KEY,room TEXT NOT NULL,name TEXT NOT NULL,created INTEGER NOT NULL,author TEXT,kind TEXT NOT NULL,image TEXT NOT NULL)');
+            $this->query('CREATE INDEX IF NOT EXISTS room_snapshots ON snapshots(room,id)');
+            $this->query('CREATE TABLE IF NOT EXISTS snapshot_frames(snapshot INTEGER NOT NULL,seq INTEGER NOT NULL,frame TEXT NOT NULL,PRIMARY KEY(snapshot,seq))');
             $this->query('CREATE TABLE IF NOT EXISTS visits(account INTEGER NOT NULL,room TEXT NOT NULL,visited INTEGER NOT NULL,edited INTEGER,PRIMARY KEY(account,room))');
             $this->query('CREATE TABLE IF NOT EXISTS presence(room TEXT PRIMARY KEY,artists INTEGER NOT NULL,viewers INTEGER NOT NULL,avatars TEXT NOT NULL)');
             $this->query('CREATE TABLE IF NOT EXISTS previews(room TEXT PRIMARY KEY,created INTEGER NOT NULL,image TEXT NOT NULL,dirty INTEGER NOT NULL DEFAULT 0)');
@@ -128,10 +131,15 @@ final readonly class Storage
 
     public function clear(string $room): void
     {
-        $this->write(function () use ($room): void {
-            $this->query('DELETE FROM strokes WHERE room=?',[$room]);
-            $this->query('DELETE FROM actions WHERE room=?',[$room]);
-        });
+        $this->write(fn() => $this->clearPicture($room));
+    }
+
+    /** Caller owns the transaction. */
+    public function clearPicture(string $room): void
+    {
+        $this->query('DELETE FROM strokes WHERE room=?',[$room]);
+        $this->query('DELETE FROM actions WHERE room=?',[$room]);
+        $this->query('DELETE FROM previews WHERE room=?',[$room]);
     }
 
     /** @return iterable<string> */

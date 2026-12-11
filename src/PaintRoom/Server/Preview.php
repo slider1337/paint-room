@@ -14,8 +14,16 @@ final readonly class Preview
         if (is_string($cache)) {
             return base64_decode($cache);
         }
+        $image = self::render($this->storage->picture($room));
+        $this->storage->query('INSERT OR REPLACE INTO previews(room,created,image) VALUES(?,?,?)',[$room,time(),base64_encode($image)]);
+        return $image;
+    }
+
+    /** @param iterable<string> $frames */
+    public static function render(iterable $frames): string
+    {
         $lines = [];
-        foreach ($this->storage->picture($room) as $frame) {
+        foreach ($frames as $frame) {
             /** @var array{data:array{positionStart:array{x:float,y:float},positionEnd:array{x:float,y:float},type:string,color:string,width?:int,account?:int,gesture?:string}} $event */
             $event = json_decode($frame,true,flags: JSON_THROW_ON_ERROR);
             $s = $event['data'];
@@ -89,7 +97,6 @@ final readonly class Preview
         if (!is_string($image) || $image==='') {
             throw new \RuntimeException('WebP-Vorschau konnte nicht gespeichert werden.');
         }
-        $this->storage->query('INSERT OR REPLACE INTO previews(room,created,image) VALUES(?,?,?)',[$room,time(),base64_encode($image)]);
         return $image;
     }
 

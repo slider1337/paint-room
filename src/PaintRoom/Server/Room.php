@@ -10,7 +10,7 @@ use JsonException;
 /** @phpstan-import-type Actor from Rooms */
 final class Room
 {
-    /** @var array<int, array{account: int, name: string, send: Closure(string): void}> */
+    /** @var array<int, array{account: int, name: string, superadmin: bool, send: Closure(string): void}> */
     private array $members = [];
 
     /** @var array<int,float> */
@@ -89,7 +89,7 @@ final class Room
         try {
             if ($path === 'user/login') {
                 $this->rooms->join($this->roomId,$actor,array_column($this->members,'account'));
-                $this->login($id, $actor['id'], $actor['name'], $send);
+                $this->login($id, $actor['id'], $actor['name'], $actor['superadmin'], $send);
                 return;
             }
             if (!isset($this->members[$id])) {
@@ -114,6 +114,45 @@ final class Room
                         $token = $options['token'] ?? null;
                         $target = $this->rooms->redeem($actor,is_string($token) ? $token : '');
                         $send(self::message('room/open',['id' => $target]));
+                        break;
+                    case 'room/visibility':
+                        $this->rooms->visibility($this->roomId,$actor,is_int($options['visibility'] ?? null) ? $options['visibility'] : -1);
+                        $this->refreshAccess();
+                        break;
+                    case 'room/member':
+                        $this->rooms->memberRole($this->roomId,$actor,is_int($options['account'] ?? null) ? $options['account'] : -1,
+                            is_string($options['role'] ?? null) ? $options['role'] : '',array_column($this->members,'account'));
+                        $this->refreshAccess();
+                        break;
+                    case 'room/admin':
+                        $send(self::message($path,['members'=>$this->rooms->members($this->roomId,$actor)]));
+                        break;
+                    case 'room/distribute':
+                        $this->rooms->reassign($this->roomId,$actor);
+                        $this->broadcast(null,self::message('room/refresh'));
+                        break;
+                    case 'room/snapshots':
+                    case 'room/snapshot-save':
+                    case 'room/snapshot-restore':
+                    case 'room/snapshot-fork':
+                        if ($role === 'viewer' || ($path==='room/snapshot-restore' && $role!=='admin')) {
+                            throw new \DomainException('Für diese Aktion fehlt dir die Berechtigung.');
+                        }
+                        $snapshots=new Snapshots($this->storage);
+                        $snapshot=is_int($options['id'] ?? null) ? $options['id'] : -1;
+                        if ($path==='room/snapshot-fork') {
+                            $target=$snapshots->fork($this->roomId,$snapshot,$actor,is_string($options['name'] ?? null) ? $options['name'] : '',
+                                is_int($options['visibility'] ?? null) ? $options['visibility'] : 0);
+                            $send(self::message('room/open',['id'=>$target,'fromSnapshot'=>true]));
+                            break;
+                        }
+                        if ($path==='room/snapshot-save') {
+                            $snapshot=$snapshots->save($this->roomId,$actor['name']);
+                        } elseif ($path==='room/snapshot-restore') {
+                            $snapshots->restore($this->roomId,$snapshot);
+                            $this->replay();
+                        }
+                        $send(self::message('room/snapshots',['entries'=>$snapshots->entries($this->roomId),'selected'=>$snapshot,'action'=>$path]));
                         break;
                     case 'room/settings':
                         $this->rooms->configure($this->roomId,$actor,$data);
@@ -145,15 +184,12 @@ final class Room
         }
         if (($path === 'paint/undo' || $path === 'paint/redo') && $role !== 'viewer') {
             if ($this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo')) {
-                $this->broadcast(null,self::message('paint/clear'));
-                foreach ($this->storage->picture($this->roomId) as $frame) {
-                    $this->broadcast(null,$frame);
-                }
+                $this->replay();
             }
             return;
         }
         if ($path === 'paint/clear' && $role === 'admin') {
-            $this->storage->clear($this->roomId);
+            (new Snapshots($this->storage))->clear($this->roomId,!is_array($data) || ($data['backup'] ?? true) !== false);
             $this->broadcast(null, self::message('paint/clear'));
         } elseif ($path === 'paint' && $role !== 'viewer' && ($stroke = Stroke::parse($data)) !== null) {
             $color = $this->rooms->color($this->roomId,$actor['id']);
@@ -191,8 +227,34 @@ final class Room
         }
     }
 
+    private function replay(): void
+    {
+        $this->broadcast(null,self::message('paint/clear'));
+        foreach ($this->storage->picture($this->roomId) as $frame) {
+            $this->broadcast(null,$frame);
+        }
+    }
+
+    private function refreshAccess(): void
+    {
+        if ($this->rooms->liveTitle($this->roomId)===null) {
+            foreach ($this->watchers as $send) {
+                $send(self::message('access/lost'));
+            }
+            $this->watchers=[];
+        }
+        foreach ($this->members as $id=>$member) {
+            $actor=['id'=>$member['account'],'name'=>$member['name'],'superadmin'=>$member['superadmin']];
+            if ($this->rooms->role($this->roomId,$actor)===null) {
+                ($member['send'])(self::message('access/lost'));
+                unset($this->members[$id],$this->lastCursor[$id]);
+            }
+        }
+        $this->broadcast(null,self::message('room/refresh'));
+    }
+
     /** @param Closure(string): void $send */
-    private function login(int $id, int $account, string $name, Closure $send): void
+    private function login(int $id, int $account, string $name, bool $superadmin, Closure $send): void
     {
         if (isset($this->members[$id])) {
             $send(self::message('text', ['text' => 'Already joined.']));
@@ -200,7 +262,7 @@ final class Room
         }
 
         $firstConnection = !in_array($account, array_column($this->members, 'account'), true);
-        $this->members[$id] = ['account' => $account, 'name' => $name, 'send' => $send];
+        $this->members[$id] = ['account' => $account, 'name' => $name, 'superadmin'=>$superadmin, 'send' => $send];
         $this->storage->query('INSERT INTO visits(account,room,visited) VALUES(?,?,?) ON CONFLICT(account,room) DO UPDATE SET visited=excluded.visited',[$account,$this->roomId,time()]);
         $send(self::message('user/login', ['username' => $name]));
         foreach ($this->storage->picture($this->roomId) as $paint) {

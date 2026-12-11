@@ -21,3 +21,6 @@ CMD ["php", "bin/start.php", "start"]
 FROM nginx:1.30-alpine AS web
 COPY deploy/default.conf /etc/nginx/conf.d/default.conf
 COPY web/ /srv/paint/
+# A change to any shipped shell asset publishes a new service-worker version.
+RUN cd /srv/paint && version="$(find . -type f | sort | xargs sha256sum | sha256sum | cut -c1-16)" \
+    && sed -i "s/PAINT_SHELL_REVISION/$version/" sw.js

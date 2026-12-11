@@ -63,6 +63,14 @@ final readonly class Auth
                 return new Response(400,[],$error->getMessage());
             }
         }
+        if ($request->method()==='GET' && preg_match('~^/auth/snapshot/(main|[a-f0-9]{24})/(current|[0-9]+)$~D',$path,$match)) {
+            $actor=$this->storage->account($session,$this->adminId);
+            if ($actor===null || !in_array((new Rooms($this->storage))->role($match[1],$actor),['admin','artist'],true)) {
+                return new Response(403);
+            }
+            $image=$match[2]==='current' ? Preview::render($this->storage->picture($match[1])) : (new Snapshots($this->storage))->thumbnail($match[1],(int)$match[2]);
+            return $image===null ? new Response(404) : new Response(200,['Content-Type'=>'image/webp'],$image);
+        }
         if ($request->method()==='GET' && preg_match('~^/auth/preview/(main|[a-f0-9]{24})$~D',$path,$match)) {
             $rooms = new Rooms($this->storage);
             $actor = $this->storage->account($session,$this->adminId);

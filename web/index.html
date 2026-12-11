@@ -4,12 +4,17 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#FBF8F1">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <script type="module" src="/js/pwa.js"></script>
     <title>Paint Room</title>
     <link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/design/tokens.css">
     <link rel="stylesheet" href="/css/components.css">
     <link rel="stylesheet" href="/css/paint-room.css">
     <link rel="stylesheet" href="/css/entry.css">
+    <link rel="stylesheet" href="/css/management.css">
     <script type="module" src="/js/client.js"></script>
 </head>
 <body>
@@ -39,7 +44,8 @@
             <input id="room-search" type="search" aria-label="Räume durchsuchen" placeholder="Räume durchsuchen">
             <button id="new-room" class="primary">+ Neuer Raum</button><button id="account-menu" popovertarget="account-panel">Konto</button>
         </header>
-        <div id="account-panel" class="popover" popover><button id="overview-logout">Abmelden</button></div>
+        <div id="account-panel" class="popover" popover><button id="install-app" hidden>App installieren</button><button id="overview-logout">Abmelden</button></div>
+        <aside id="install-card" class="card" hidden><h2>Paint Room als App</h2><p>Leg Paint Room auf deinen Startbildschirm und öffne Räume mit einem Tipp.</p><button class="primary" id="install-now">App installieren</button><button id="install-later">Später</button></aside>
         <div id="room-cards"></div><output id="directory-error" role="status"></output>
         <dialog id="new-dialog"><form id="new-form"><h2>Neuer Raum</h2>
             <label>Name des neuen Raums<input name="name" required maxlength="80"></label>
@@ -165,13 +171,11 @@
             <small id="sharing"></small>
         </aside>
         <section id="actions" class="popover" popover aria-label="Raumaktionen">
-            <button id="settings-open" popovertarget="settings">
+            <button id="settings-open">
                 Raumverwaltung
             </button>
             <a id="menu-live" target="_blank" rel="noopener" hidden>Live-Ansicht öffnen ↗</a>
-            <button id="clear" class="danger-outline">
-                Leinwand leeren …
-            </button>
+            <button id="snapshots-open">Zwischenstände</button>
             <button popovertarget="directory">
                 Zur Raumübersicht
             </button>
@@ -179,7 +183,35 @@
                 Abmelden
             </button>
         </section>
-        <section id="settings" class="popover" popover aria-label="Raumverwaltung">
+        <section id="invitation" class="popover" popover>
+            <fieldset>
+                <legend>
+                    Einladen
+                </legend>
+                <div class="segments">
+                    <label>
+                        <input type="radio" name="invite-role" value="viewer" checked>
+                        Zum Zuschauen
+                    </label>
+                    <label>
+                        <input type="radio" name="invite-role" value="artist">
+                        Zum Mitzeichnen
+                    </label>
+                </div>
+                <p id="invite-hint"></p><input id="link" aria-label="Einladungslink" readonly>
+                <div class="dialog-actions"><button id="invite">Link kopieren</button><a id="open-live" target="_blank" rel="noopener">Live-Ansicht öffnen ↗</a>
+                <button popovertarget="invitation" popovertargetaction="hide">Fertig</button></div>
+            </fieldset>
+        </section>
+        <output id="feedback" class="toast" role="status"></output>
+    </main>
+    <section id="management" hidden>
+        <header><button id="manage-back">‹ Zurück zum Raum</button><h1>Raumverwaltung</h1>
+        <nav aria-label="Raumverwaltung"><button id="tab-settings">Einstellungen</button><button id="tab-snapshots">Zwischenstände</button></nav></header>
+        <output id="manage-status" role="status"></output>
+        <section id="settings" class="admin-card" aria-label="Raumverwaltung">
+            <h2>Einstellungen</h2><p>Änderungen gelten sofort für alle im Raum.</p>
+            <label>Sichtbarkeit<select id="admin-visibility"><option value="0">Privat</option><option value="2">Nur mit Link</option><option value="1">Öffentlich</option></select></label>
             <fieldset>
                 <legend>
                     Werkzeuge und Farbregeln
@@ -216,41 +248,37 @@
                     Farben pro Person (0 für freie Wahl)
                     <input type="number" id="size" min="0" max="6" value="0">
                 </label>
-                <button class="primary" id="save">
-                    Einstellungen speichern
-                </button>
+                <h3>So sind die Farben gerade verteilt</h3><div id="distribution"></div>
+                <button id="distribute">Farben neu verteilen</button><h3>Mitglieder und Rollen</h3><div id="member-editor"></div>
             </fieldset>
         </section>
-        <section id="invitation" class="popover" popover>
-            <fieldset>
-                <legend>
-                    Einladen
-                </legend>
-                <div class="segments">
-                    <label>
-                        <input type="radio" name="invite-role" value="viewer" checked>
-                        Zum Zuschauen
-                    </label>
-                    <label>
-                        <input type="radio" name="invite-role" value="artist">
-                        Zum Mitzeichnen
-                    </label>
-                </div>
-                <p id="invite-hint"></p><input id="link" aria-label="Einladungslink" readonly>
-                <div class="dialog-actions"><button id="invite">Link kopieren</button><a id="open-live" target="_blank" rel="noopener">Live-Ansicht öffnen ↗</a>
-                <button popovertarget="invitation" popovertargetaction="hide">Fertig</button></div>
-            </fieldset>
-        </section>
-        <output id="feedback" class="toast" role="status"></output>
-    </main>
+        <section id="snapshot-page"><div class="manage-heading"><h2>Zwischenstände</h2><button class="primary" id="snapshot-save">Zwischenstand speichern</button></div>
+        <div class="history-grid"><div><div id="snapshot-list" aria-label="Gespeicherte Zwischenstände"></div>
+        <aside id="clear-zone"><h3>Leinwand leeren</h3><button id="clear" class="danger-outline">Leinwand leeren …</button></aside></div>
+        <section id="snapshot-detail" hidden><img id="snapshot-image" alt="Vorschau des gewählten Zwischenstands"><h2 id="snapshot-title"></h2><p id="snapshot-info"></p>
+        <div id="restore-box"><p>Setzt die Leinwand für alle auf diesen Stand zurück.</p><button id="restore-open">Wiederherstellen …</button></div>
+        <p>Starte mit diesem Bild einen eigenen Raum.</p><button class="primary" id="fork-open">Als neuen Raum öffnen</button></section></div></section>
+    </section>
+    <dialog id="restore-dialog" aria-labelledby="restore-title"><form method="dialog"><h2 id="restore-title">Zwischenstand wiederherstellen?</h2>
+    <div class="compare"><figure><figcaption>Jetzt</figcaption><img id="before-image" alt="Aktuelle Leinwand"></figure>
+    <figure><figcaption>Nach dem Wiederherstellen</figcaption><img id="after-image" alt="Ausgewählter Zwischenstand"></figure></div>
+    <p>Vorher wird der aktuelle Stand automatisch gesichert.</p><div class="dialog-actions"><button value="cancel" autofocus>Abbrechen</button><button class="primary" value="restore">Wiederherstellen</button></div></form></dialog>
+    <dialog id="fork-dialog" aria-labelledby="fork-title"><form method="dialog"><h2 id="fork-title">Als neuen Raum öffnen</h2>
+    <img id="fork-image" alt="Bild für den neuen Raum"><label>Name des neuen Raums<input id="fork-name" maxlength="80" required></label>
+    <label>Sichtbarkeit<select id="fork-visibility"><option value="0">Privat</option><option value="2">Nur mit Link</option><option value="1">Öffentlich</option></select></label>
+    <p>Du bist Raumadmin und vorerst allein im Raum.</p><div class="dialog-actions"><button value="cancel" formnovalidate>Abbrechen</button><button class="primary" value="fork">Raum anlegen</button></div></form></dialog>
     <dialog id="clear-dialog" class="sheet" role="alertdialog" aria-modal="true" aria-labelledby="clear-title" aria-describedby="clear-description">
         <form method="dialog">
             <div class="dialog-heading"><h2 id="clear-title">Leinwand leeren?</h2>
                 <button class="icon-button" value="cancel" aria-label="Dialog schließen"><img src="/design/icons/schliessen.svg" alt=""></button>
             </div>
+            <label><input id="clear-backup" type="checkbox" checked> Vorher den aktuellen Stand als Zwischenstand speichern</label>
             <p id="clear-description">Die aktuelle Zeichnung wird für alle im Raum gelöscht.</p>
             <div class="dialog-actions"><button value="cancel" autofocus>Abbrechen</button><button class="danger" value="clear">Leinwand leeren</button></div>
         </form>
     </dialog>
+    <output id="network-status" role="status"></output>
+    <aside id="app-update" role="status" hidden>Eine neue Version ist da. <button id="restart-app">Neu laden</button></aside>
+    <dialog id="ios-install" aria-labelledby="ios-title"><form method="dialog"><h2 id="ios-title">Paint Room installieren</h2><ol><li>Tippe in Safari auf „Teilen“.</li><li>Wähle „Zum Home-Bildschirm“.</li><li>Tippe auf „Hinzufügen“.</li></ol><button>Fertig</button></form></dialog>
 </body>
 </html>
