@@ -10,7 +10,7 @@ final readonly class Preview
 
     public function image(string $room): string
     {
-        $cache = $this->storage->query('SELECT image FROM previews WHERE room=? AND created>?',[$room,time()-60])->fetchColumn();
+        $cache = $this->storage->query('SELECT image FROM previews WHERE room=? AND (dirty=0 OR created>?)',[$room,time()-60])->fetchColumn();
         if (is_string($cache)) {
             return base64_decode($cache);
         }
@@ -89,7 +89,7 @@ final readonly class Preview
         if (!is_string($image) || $image==='') {
             throw new \RuntimeException('WebP-Vorschau konnte nicht gespeichert werden.');
         }
-        $this->storage->query('INSERT OR REPLACE INTO previews VALUES(?,?,?)',[$room,time(),base64_encode($image)]);
+        $this->storage->query('INSERT OR REPLACE INTO previews(room,created,image) VALUES(?,?,?)',[$room,time(),base64_encode($image)]);
         return $image;
     }
 

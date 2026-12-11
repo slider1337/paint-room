@@ -26,3 +26,5 @@
 .live #people {display:flex!important;pointer-events:none;margin-right:100px}
 .live #count {display:inline}
 @media(max-width:599px){.live #people {margin-right:0}.live #avatars {display:none}}
+
+#pwd-tip.valid {color:var(--pr-success)}

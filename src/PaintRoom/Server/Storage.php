@@ -35,7 +35,9 @@ final readonly class Storage
             }
             $this->query('CREATE TABLE IF NOT EXISTS visits(account INTEGER NOT NULL,room TEXT NOT NULL,visited INTEGER NOT NULL,edited INTEGER,PRIMARY KEY(account,room))');
             $this->query('CREATE TABLE IF NOT EXISTS presence(room TEXT PRIMARY KEY,artists INTEGER NOT NULL,viewers INTEGER NOT NULL,avatars TEXT NOT NULL)');
-            $this->query('CREATE TABLE IF NOT EXISTS previews(room TEXT PRIMARY KEY,created INTEGER NOT NULL,image TEXT NOT NULL)');
+            $this->query('CREATE TABLE IF NOT EXISTS previews(room TEXT PRIMARY KEY,created INTEGER NOT NULL,image TEXT NOT NULL,dirty INTEGER NOT NULL DEFAULT 0)');
+            $this->query('CREATE TRIGGER IF NOT EXISTS preview_append AFTER INSERT ON strokes BEGIN UPDATE previews SET dirty=1 WHERE room=NEW.room AND dirty=0; END');
+            $this->query('CREATE TRIGGER IF NOT EXISTS preview_clear AFTER DELETE ON strokes BEGIN UPDATE previews SET dirty=1 WHERE room=OLD.room AND dirty=0; END');
             $this->query('CREATE TABLE IF NOT EXISTS email_accounts(email TEXT PRIMARY KEY,account INTEGER NOT NULL UNIQUE,password TEXT)');
             $this->query('CREATE TABLE IF NOT EXISTS email_tokens(email TEXT NOT NULL,kind TEXT NOT NULL,digest TEXT NOT NULL UNIQUE,
                 expires INTEGER NOT NULL,issued INTEGER NOT NULL,name TEXT NOT NULL,password TEXT,PRIMARY KEY(email,kind))');
@@ -56,6 +58,7 @@ final readonly class Storage
             $this->db->exec('CREATE TABLE IF NOT EXISTS actions (
                 seq INTEGER PRIMARY KEY, room TEXT NOT NULL, account INTEGER NOT NULL, gesture TEXT NOT NULL,
                 undone INTEGER NOT NULL DEFAULT 0, UNIQUE(room,account,gesture))');
+            $this->query('CREATE TRIGGER IF NOT EXISTS preview_history AFTER UPDATE OF undone ON actions BEGIN UPDATE previews SET dirty=1 WHERE room=NEW.room AND dirty=0; END');
         });
         $this->write(function (): void {
             if ($this->query("SELECT 1 FROM pragma_table_info('accounts') WHERE name='social_provider'")->fetchColumn() !== false) {

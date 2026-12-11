@@ -46,6 +46,17 @@ def check_controls(browser, url, width):
         return [...document.fonts].every(font => font.status === 'loaded');
     }""")
 
+    page.route("**/auth/email/register", lambda route: route.fulfill(status=204))
+    page.get_by_label("Anzeigename").fill("Mia")
+    page.get_by_label("E-Mail-Adresse", exact=True).fill("mia@example.org")
+    page.get_by_label("Passwort", exact=True).fill("persoenlich-123")
+    page.locator("input[name=consent]").check()
+    page.get_by_role("button", name="Mit E-Mail registrieren", exact=True).click()
+    expect(page.get_by_role("heading", name="Bestätige deine E-Mail-Adresse")).to_be_visible()
+    expect(page.locator("#entry-info")).to_contain_text("mia@example.org")
+    page.locator("#confirmed").click()
+    expect(page.locator("#paint-room-login output")).to_contain_text("Bestätigungslink")
+
     page.unroute("**/auth/session")
     page.route("**/auth/session", lambda route: route.fulfill(json={"id": 1, "name": "Mia"}))
     page.route_web_socket("**/socket", lambda socket: room_connection(socket, messages))

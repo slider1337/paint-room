@@ -45,12 +45,25 @@ export function emailEntry(initial='register', token='') {
         pwd.value=''; pwd.type='password';
         el('reveal').textContent='Passwort anzeigen';
         el('reveal').hidden=!rows.password;
+        el('pwd-tip').hidden=!(mode==='register' || mode==='reset');
+        el('pwd-tip').classList.remove('valid');
+        el('confirmed').hidden=mode!=='pending';
         el('email-submit').textContent=submit;
         el('entry-switch').textContent=switchText;
         el('forgot').hidden=mode!=='login';
         el('entry-info').textContent=mode==='pending'?'Wir haben einen Bestätigungslink an '+form.elements.email.value+' geschickt. Er gilt 24 Stunden. Prüfe auch deinen Spam-Ordner.':social?'oder mit E-Mail':'';
         output.value='';
     }
+    el('confirmed').onclick=async()=>{
+        try {
+            const response=await fetch('/auth/session',{cache:'no-store'});
+            if (response.ok && await response.json()) afterLogin();
+            else output.value='Öffne zuerst den Bestätigungslink in deiner E-Mail.';
+        } catch {output.value='Die Sitzung konnte nicht geprüft werden.';}
+    };
+    form.elements.password.addEventListener('input',()=>{
+        el('pwd-tip').classList.toggle('valid',Array.from(form.elements.password.value).length>=8);
+    });
     el('reveal').onclick=()=>{
         const pwd=form.elements.password;
         pwd.type=pwd.type==='password'?'text':'password';

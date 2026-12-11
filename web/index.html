@@ -24,8 +24,10 @@
             <label id="name-row">Anzeigename<input name="name" autocomplete="nickname" maxlength="80"></label>
             <label id="email-row">E-Mail-Adresse<input name="email" type="email" autocomplete="email" required></label>
             <label id="password-row">Passwort<input name="password" type="password" autocomplete="new-password"></label>
+            <small id="pwd-tip">Mindestens 8 Zeichen</small>
             <button type="button" id="reveal">Passwort anzeigen</button>
-            <label id="consent-row"><input type="checkbox" name="consent" value="yes"> Ich stimme den Nutzungsbedingungen und der Datenschutzerklärung zu.</label>
+            <label id="consent-row"><input type="checkbox" name="consent" value="yes"> Ich akzeptiere die Nutzungsbedingungen und habe die Datenschutzhinweise gelesen.</label>
+            <button type="button" id="confirmed" class="primary" hidden>Bestätigt – weiter zu meinen Räumen</button>
             <button class="primary" id="email-submit"></button>
             <div class="entry-actions"><button type="button" id="entry-switch"></button><button type="button" id="forgot">Passwort vergessen?</button></div>
             <a href="/?public">Öffentliche Räume ohne Konto ansehen</a>
