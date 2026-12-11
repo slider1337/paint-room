@@ -156,6 +156,9 @@ final readonly class Rooms
                 throw new DomainException('Mitglied oder Rolle ungültig.');
             }
             $owner = $this->db->query('SELECT owner FROM rooms WHERE id=?',[$room])->fetchColumn();
+            if ($owner === 0 && $role === 'admin') {
+                $this->db->query('UPDATE rooms SET owner=? WHERE id=?',[$account,$room]);
+            }
             if ($owner === $account && $role !== 'admin') {
                 $next = $this->db->query("SELECT account FROM artists WHERE room=? AND role='admin' AND account<>? ORDER BY account LIMIT 1",[$room,$account])->fetchColumn();
                 if (!is_int($next)) {

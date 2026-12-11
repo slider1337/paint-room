@@ -26,6 +26,9 @@ def room_connection(socket, messages):
                 "palettes": [{"account": 1, "name": "Mia", "color": "#2e9e4f",
                               "palette": json.dumps(["#2e9e4f", "#f2c230"])}],
             })
+        elif event["path"] in ("room/snapshots","room/snapshot-save"):
+            send("room/snapshots", {"entries":[{"id":7,"name":"Erste Skizze","kind":"manual","created":1000,"author":"Mia"}],
+                                    "selected":7,"action":event["path"]})
         elif event["path"] == "room/list":
             send("room/list", {"rooms": [{"title": "Testraum", "id": "main"}]})
 
@@ -93,6 +96,15 @@ def check_controls(browser, url, width):
                and m["data"]["width"] == 14 for m in messages)
     page.locator("#menu").click()
     page.locator("#snapshots-open").click()
+    page.locator("#snapshot-save").click()
+    expect(page.locator("#manage-status")).to_have_text("Zwischenstand gespeichert.")
+    page.locator("#restore-open").click()
+    expect(page.locator("#before-image")).to_be_visible()
+    page.keyboard.press("Escape")
+    page.locator("#fork-open").click()
+    expect(page.locator("#fork-name")).to_have_value("Erste Skizze")
+    expect(page.locator("#fork-visibility")).to_have_value("0")
+    page.keyboard.press("Escape")
     clear = page.locator("#clear")
     clear.click()
     dialog = page.get_by_role("alertdialog")
@@ -156,6 +168,11 @@ def check_offline(browser, server):
     context = browser.new_context()
     page = context.new_page()
     page.goto(url)
+    manifest = context.request.get(url + "/manifest.webmanifest").json()
+    assert manifest["scope"] == "/" and manifest["display"] == "standalone"
+    for asset in manifest["icons"] + manifest["screenshots"]:
+        assert context.request.get(url + asset["src"]).ok, asset["src"]
+    assert {icon["sizes"] for icon in manifest["icons"] if icon.get("purpose") == "maskable"} == {"192x192","512x512"}
     page.evaluate("navigator.serviceWorker.ready")
     page.wait_for_function("Boolean(navigator.serviceWorker.controller)")
     page.evaluate("""localStorage.setItem('paint-room-overview',JSON.stringify({until:Date.now()+10000,titles:['Letztes Atelier']}))""")

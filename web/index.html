@@ -245,8 +245,11 @@
                     Farben je Person eindeutig
                 </label>
                 <label>
-                    Farben pro Person (0 für freie Wahl)
-                    <input type="number" id="size" min="0" max="6" value="0">
+                    Farbmodus<select id="color-mode"><option value="free">Farben frei wechselbar</option><option value="fixed">Feste Anzahl zugeteilter Farben</option></select>
+                </label>
+                <label id="size-label">
+                    Farben pro Person
+                    <input type="number" id="size" min="1" max="6" value="3">
                 </label>
                 <h3>So sind die Farben gerade verteilt</h3><div id="distribution"></div>
                 <button id="distribute">Farben neu verteilen</button><h3>Mitglieder und Rollen</h3><div id="member-editor"></div>

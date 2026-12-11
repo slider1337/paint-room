@@ -148,7 +148,9 @@ function updateRoom(data) {
     element('toolbar').hidden = !canDraw;
     for (const id of ['clear','settings-open']) element(id).hidden = role !== 'admin';
     for (const key of ['pencil','brush','change','exclusive','line','shape','eraser']) element(key).checked = rules[key] ?? true;
-    element('size').value = rules.size;
+    element('color-mode').value=rules.size?'fixed':'free';
+    element('size-label').hidden=!rules.size;
+    element('size').value = rules.size || 3;
     element('size').max = rules.exclusive ? 3 : 6;
     if (rules[activeTool] === false) selectTool('pencil');
     element('invite-open').hidden=role==='viewer';
@@ -301,6 +303,11 @@ function connected() {
     element('network-status').value='Wieder verbunden.';
     setTimeout(()=>{if (!interrupted) element('network-status').value='';},2000);
 }
+window.addEventListener('offline',()=>{
+    if (socket && socket.readyState<WebSocket.CLOSING) {
+        socket.close();reconnect();
+    }
+});
 window.addEventListener('online',()=>{if (interrupted) {clearTimeout(retryTimer);enterRoom();}});
 async function enterRoom() {
     if (connecting || (interrupted && socket && socket.readyState<WebSocket.CLOSING)) return;
@@ -463,8 +470,9 @@ element('exclusive').onchange=()=>{
     element('size').value=Math.min(Number(element('size').value),Number(element('size').max));
 };
 element('settings').addEventListener('change',event=>{
-    if (!['pencil','brush','line','shape','eraser','change','exclusive','size'].includes(event.target.id)) return;
-    const rules={size:Number(element('size').value)};
+    if (!['pencil','brush','line','shape','eraser','change','exclusive','size','color-mode'].includes(event.target.id)) return;
+    element('size-label').hidden=element('color-mode').value==='free';
+    const rules={size:element('size-label').hidden?0:Number(element('size').value)};
     for (const key of ['pencil','brush','line','shape','eraser','change','exclusive']) rules[key]=element(key).checked;
     send('room/settings',rules);
 });
