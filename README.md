@@ -91,7 +91,7 @@ Die Startseite führt angemeldete Personen zur Raumübersicht. Öffentliche Räu
 
 ### Raumgrenzen und private Mitgliedschaft
 
-Pro Konto sind 32 Räume möglich, insgesamt 512. Eine Leinwand umfasst maximal 8.192 gespeicherte Segmente und 2 MiB Frame-Daten einschließlich rückgängig gemachter Striche. Pro Raum sind 32 WebSocket-Verbindungen möglich, dienstweit 256.
+Pro Konto sind 32 Räume möglich, insgesamt 512. Für die aktive Leinwand gibt es keine feste Segment- oder Bytegrenze. Pro Raum sind 32 WebSocket-Verbindungen möglich, dienstweit 256.
 
 Ein Raum kann 32 Zwischenstände mit insgesamt 16 MiB Frame- und Vorschaudaten speichern. Identische unveränderte manuelle Stände verwenden dieselbe ID. Bestehende übergroße Daten bleiben erhalten. Scheitert eine Sicherung, bleiben Leinwand und bisherige Zwischenstände erhalten. Die Zahlen begrenzen Anwendungsdaten, SQLite benötigt zusätzlichen Platz für Tabellen, Indizes und Transaktionen.
 

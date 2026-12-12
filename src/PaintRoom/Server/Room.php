@@ -28,12 +28,6 @@ final class Room
         if ($title === null || isset($this->watchers[$id])) {
             return false;
         }
-        try {
-            $this->storage->checkCanvasSize($this->roomId);
-        } catch (\DomainException $error) {
-            $send(self::message('text',['text'=>$error->getMessage()]));
-            return false;
-        }
         $this->watchers[$id] = $send;
         $send(self::message('live/title',['title'=>$title]));
         foreach ($this->storage->picture($this->roomId) as $frame) {
@@ -94,9 +88,6 @@ final class Room
         }
         try {
             if ($path === 'user/login') {
-                if (!isset($this->members[$id])) {
-                    $this->storage->checkCanvasSize($this->roomId);
-                }
                 $this->rooms->join($this->roomId,$actor,array_column($this->members,'account'));
                 $this->login($id, $actor['id'], $actor['name'], $actor['superadmin'], $send);
                 return;
@@ -158,7 +149,6 @@ final class Room
                         if ($path==='room/snapshot-save') {
                             $snapshot=$snapshots->save($this->roomId,$actor['name']);
                         } elseif ($path==='room/snapshot-restore') {
-                            $this->storage->checkCanvasSize($this->roomId);
                             $snapshots->restore($this->roomId,$snapshot);
                             $this->replay();
                         }
@@ -203,7 +193,6 @@ final class Room
             return;
         }
         if (($path === 'paint/undo' || $path === 'paint/redo') && $role !== 'viewer') {
-            $this->storage->checkCanvasSize($this->roomId);
             if ($this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo')) {
                 $this->replay();
             }

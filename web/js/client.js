@@ -602,8 +602,9 @@ function finish(event,cancelled) {
             const end=point(event);
             if (!gesture.moved || gesture.preview || end.x!==gesture.start.x || end.y!==gesture.start.y) publish(end);
         }
+        const hadPreview=Boolean(gesture.preview);
         gesture=null;
-        repaint();
+        if (hadPreview) repaint();
     }
     touches.delete(event.pointerId);
     if (!touches.size) pinch=null;

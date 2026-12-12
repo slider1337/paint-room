@@ -8,8 +8,6 @@ use PDO;
 
 final readonly class Storage
 {
-    public const int MAX_FRAMES = 8192;
-    public const int MAX_BYTES = 2 * 1024 * 1024;
     private PDO $db;
 
     public function __construct(string $file)
@@ -73,20 +71,25 @@ final readonly class Storage
             $this->query('CREATE TRIGGER IF NOT EXISTS preview_history AFTER UPDATE OF undone ON actions BEGIN UPDATE previews SET dirty=1 WHERE room=NEW.room AND dirty=0; END');
         });
         $this->write(function (): void {
-            if (!$this->query("SELECT 1 FROM sqlite_master WHERE name='canvas_usage'")->fetchColumn()) {
-                $this->db->exec("CREATE TABLE canvas_usage(room TEXT PRIMARY KEY, frames INTEGER NOT NULL, bytes INTEGER NOT NULL, revision INTEGER NOT NULL);
-                    INSERT INTO canvas_usage SELECT room,count(*),sum(length(CAST(frame AS BLOB))),1 FROM strokes GROUP BY room;
-                    CREATE TRIGGER count_stroke AFTER INSERT ON strokes BEGIN
-                        INSERT INTO canvas_usage VALUES(NEW.room,1,length(CAST(NEW.frame AS BLOB)),1)
-                        ON CONFLICT(room) DO UPDATE SET frames=frames+1,bytes=bytes+excluded.bytes,revision=revision+1;
+            if (!$this->query("SELECT 1 FROM sqlite_master WHERE name='canvas_revisions'")->fetchColumn()) {
+                $this->query('CREATE TABLE canvas_revisions(room TEXT PRIMARY KEY, revision INTEGER NOT NULL)');
+                if ($this->query("SELECT 1 FROM sqlite_master WHERE name='canvas_usage'")->fetchColumn()) {
+                    $this->db->exec("INSERT INTO canvas_revisions SELECT room,revision FROM canvas_usage;
+                        DROP TRIGGER count_stroke; DROP TRIGGER discount_stroke; DROP TRIGGER revise_history;
+                        DROP TABLE canvas_usage");
+                }
+                $this->db->exec("CREATE TRIGGER count_stroke AFTER INSERT ON strokes BEGIN
+                    INSERT INTO canvas_revisions VALUES(NEW.room,1) ON CONFLICT(room) DO UPDATE SET revision=revision+1;
                     END;
                     CREATE TRIGGER discount_stroke AFTER DELETE ON strokes BEGIN
-                        UPDATE canvas_usage SET frames=frames-1,bytes=bytes-length(CAST(OLD.frame AS BLOB)),revision=revision+1 WHERE room=OLD.room;
+                    INSERT INTO canvas_revisions VALUES(OLD.room,1) ON CONFLICT(room) DO UPDATE SET revision=revision+1;
                     END;
                     CREATE TRIGGER revise_history AFTER UPDATE OF undone ON actions BEGIN
-                        UPDATE canvas_usage SET revision=revision+1 WHERE room=NEW.room;
-                    END;
-                    ALTER TABLE snapshots ADD COLUMN revision INTEGER;
+                    INSERT INTO canvas_revisions VALUES(NEW.room,1) ON CONFLICT(room) DO UPDATE SET revision=revision+1;
+                    END");
+            }
+            if (!$this->query("SELECT 1 FROM pragma_table_info('snapshots') WHERE name='revision'")->fetchColumn()) {
+                $this->db->exec("ALTER TABLE snapshots ADD COLUMN revision INTEGER;
                     ALTER TABLE snapshots ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
                     ALTER TABLE snapshots ADD COLUMN frames INTEGER NOT NULL DEFAULT 0;
                     UPDATE snapshots SET bytes=length(image)+coalesce((SELECT sum(length(CAST(frame AS BLOB))) FROM snapshot_frames WHERE snapshot=snapshots.id),0),
@@ -134,12 +137,7 @@ final readonly class Storage
 
     public function append(string $room, string $frame): void
     {
-        $added = $this->query('INSERT INTO strokes(room,frame) SELECT ?,?
-            WHERE NOT EXISTS (SELECT 1 FROM canvas_usage WHERE room=? AND (frames>=CAST(? AS INTEGER) OR bytes+?>CAST(? AS INTEGER))) AND CAST(? AS INTEGER)<=CAST(? AS INTEGER)',
-            [$room,$frame,$room,self::MAX_FRAMES,strlen($frame),self::MAX_BYTES,strlen($frame),self::MAX_BYTES])->rowCount();
-        if ($added === 0) {
-            throw new \DomainException('Die Leinwand hat ihr Speicherlimit erreicht.');
-        }
+        $this->query('INSERT INTO strokes(room,frame) VALUES(?,?)',[$room,$frame]);
     }
 
     public function record(string $room, int $account, string $gesture, string $frame): void
@@ -175,26 +173,15 @@ final readonly class Storage
         $this->query('DELETE FROM previews WHERE room=?',[$room]);
     }
 
-    /** @return array{frames:int,bytes:int,revision:int} */
-    public function usage(string $room): array
+    public function revision(string $room): int
     {
-        /** @var array{frames:int,bytes:int,revision:int}|false $row */
-        $row = $this->query('SELECT frames,bytes,revision FROM canvas_usage WHERE room=?',[$room])->fetch(PDO::FETCH_ASSOC);
-        return $row === false ? ['frames'=>0,'bytes'=>0,'revision'=>0] : $row;
-    }
-
-    public function checkCanvasSize(string $room): void
-    {
-        $usage = $this->usage($room);
-        if ($usage['frames'] > self::MAX_FRAMES || $usage['bytes'] > self::MAX_BYTES) {
-            throw new \DomainException('Dieser Altbestand überschreitet das Wiedergabelimit.');
-        }
+        $revision = $this->query('SELECT revision FROM canvas_revisions WHERE room=?',[$room])->fetchColumn();
+        return is_int($revision) ? $revision : 0;
     }
 
     /** @return iterable<string> */
     public function picture(string $room): iterable
     {
-        $this->checkCanvasSize($room);
         $query = $this->db->prepare("SELECT frame FROM strokes s WHERE room=? AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.room=s.room AND a.account=json_extract(CASE WHEN json_valid(s.frame) THEN s.frame END, '$.data.account') AND a.gesture=json_extract(CASE WHEN json_valid(s.frame) THEN s.frame END, '$.data.gesture') AND a.undone<>0) ORDER BY seq");
         $query->execute([$room]);
         while (is_string($frame = $query->fetchColumn())) {
