@@ -28,6 +28,12 @@ final class Room
         if ($title === null || isset($this->watchers[$id])) {
             return false;
         }
+        try {
+            $this->reserveReplay(1);
+        } catch (\DomainException $error) {
+            $send(self::message('text',['text'=>$error->getMessage()]));
+            return false;
+        }
         $this->watchers[$id] = $send;
         $send(self::message('live/title',['title'=>$title]));
         foreach ($this->storage->picture($this->roomId) as $frame) {
@@ -46,7 +52,7 @@ final class Room
         $viewers = $count+count(array_unique($accounts))-count($artists);
         $avatars = array_map(static fn(array $p): array => ['name'=>$p['name'],'color'=>$p['color']],array_slice($artists,0,4));
         $this->storage->query('INSERT OR REPLACE INTO presence(room,artists,viewers,avatars) VALUES(?,?,?,?)',
-            [$this->roomId,count($artists),$viewers,json_encode($avatars,JSON_THROW_ON_ERROR)]);
+            [$this->roomId,count($artists),$viewers,json_encode($avatars,JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)]);
         if ($count === 0) {
             return;
         }
@@ -88,6 +94,9 @@ final class Room
         }
         try {
             if ($path === 'user/login') {
+                if (!isset($this->members[$id])) {
+                    $this->reserveReplay(1);
+                }
                 $this->rooms->join($this->roomId,$actor,array_column($this->members,'account'));
                 $this->login($id, $actor['id'], $actor['name'], $actor['superadmin'], $send);
                 return;
@@ -149,6 +158,7 @@ final class Room
                         if ($path==='room/snapshot-save') {
                             $snapshot=$snapshots->save($this->roomId,$actor['name']);
                         } elseif ($path==='room/snapshot-restore') {
+                            $this->reserveReplay(count($this->members)+count($this->watchers),$snapshots->frameCount($this->roomId,$snapshot));
                             $snapshots->restore($this->roomId,$snapshot);
                             $this->replay();
                         }
@@ -174,6 +184,16 @@ final class Room
             $send(self::message('text',['text' => $error->getMessage()]));
             return;
         }
+        try {
+            $this->draw($id,$path,$data,$actor,$role);
+        } catch (\DomainException $error) {
+            $send(self::message('paint/rejected',['text'=>$error->getMessage()]));
+        }
+    }
+
+    /** @param Actor $actor */
+    private function draw(int $id,mixed $path,mixed $data,array $actor,string $role): void
+    {
         if ($path === 'cursor' && $role !== 'viewer' && ($point = Stroke::point($data)) !== null) {
             $now = microtime(true);
             if ($now - ($this->lastCursor[$id] ?? 0) >= 1 / 30) {
@@ -183,6 +203,7 @@ final class Room
             return;
         }
         if (($path === 'paint/undo' || $path === 'paint/redo') && $role !== 'viewer') {
+            $this->reserveReplay(count($this->members)+count($this->watchers));
             if ($this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo')) {
                 $this->replay();
             }
@@ -216,6 +237,8 @@ final class Room
                 'positionStart' => $stroke->start,
                 'positionEnd' => $stroke->end,
             ] + $extra);
+            $this->storage->charge($this->roomId,'paint',1,240,1);
+            $this->storage->charge((string)$actor['id'],'artist',1,90,1);
             if (is_string($gesture)) {
                 $this->storage->record($this->roomId,$actor['id'],$gesture,$paint);
             } else {
@@ -225,6 +248,16 @@ final class Room
                 [time(),$this->roomId,$actor['id'],time()-5]);
             $this->broadcast(null, $paint);
         }
+    }
+
+    private function reserveReplay(int $recipients,?int $frames=null): void
+    {
+        $usage = $this->storage->usage($this->roomId);
+        if ($usage['frames'] > Storage::MAX_FRAMES || $usage['bytes'] > Storage::MAX_BYTES) {
+            throw new \DomainException('Der Altbestand überschreitet das Wiedergabelimit.');
+        }
+        $cost = max(512,$frames ?? $usage['frames']) * max(1,$recipients);
+        $this->storage->charge($this->roomId,'replay',$cost,65536,5);
     }
 
     private function replay(): void
@@ -320,6 +353,6 @@ final class Room
     /** @param array<string, mixed>|null $data */
     private static function message(string $path, ?array $data = null): string
     {
-        return json_encode(['path' => $path, 'data' => $data], JSON_THROW_ON_ERROR);
+        return json_encode(['path' => $path, 'data' => $data], JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 }
