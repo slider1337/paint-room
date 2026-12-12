@@ -27,6 +27,26 @@ final class StorageTest extends TestCase
         }
     }
 
+    public function testCanvasBytesAndWorkWindowsAreIsolated(): void
+    {
+        $db=new Storage(':memory:');
+        $db->append('main',str_repeat('a',Storage::MAX_BYTES));
+        try {
+            $db->record('main',1,'full','x');
+            self::fail('Canvas limit expected');
+        } catch (DomainException) {
+            self::assertSame(0,$db->query('SELECT count(*) FROM actions')->fetchColumn());
+        }
+        $db->append('other','x');
+        $db->clear('main');
+        $db->append('main','y');
+        self::assertSame(1,$db->usage('main')['bytes']);
+        $db->charge('main','replay',2,2,PHP_INT_MAX);
+        $db->charge('other','replay',1,2,PHP_INT_MAX);
+        $this->expectException(DomainException::class);
+        $db->charge('main','replay',1,2,PHP_INT_MAX);
+    }
+
     public function testStableIdentityAndIndependentSessions(): void
     {
         $storage = new Storage(':memory:');

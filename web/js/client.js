@@ -262,6 +262,8 @@ function receive({path,data}) {
         setInvitation();
         break;
     }
+    case 'paint/rejected':
+        pending.length=0;gesture=null;repaint();notify(data.text);break;
     case 'text': manage.error(data.text); if (!element('management').hidden) send('room/state'); notify(data.text); status.value=data.text; submit.disabled=false; break;
     case 'user/login': {
         online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; saved=0; replaying=true; repaint();

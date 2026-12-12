@@ -14,6 +14,7 @@ final readonly class Preview
         if (is_string($cache)) {
             return base64_decode($cache);
         }
+        $this->storage->charge($room,'preview',1,6,60);
         $image = self::render($this->storage->picture($room));
         $this->storage->query('INSERT OR REPLACE INTO previews(room,created,image) VALUES(?,?,?)',[$room,time(),base64_encode($image)]);
         return $image;
@@ -23,6 +24,7 @@ final readonly class Preview
     public static function render(iterable $frames): string
     {
         $lines = [];
+        $remaining = 100000;
         foreach ($frames as $frame) {
             /** @var array{data:array{positionStart:array{x:float,y:float},positionEnd:array{x:float,y:float},type:string,color:string,width?:int,account?:int,gesture?:string}} $event */
             $event = json_decode($frame,true,flags: JSON_THROW_ON_ERROR);
@@ -36,10 +38,16 @@ final readonly class Preview
             $width = $s['width'] ?? ($s['type']==='brush' ? 28 : 10);
             if ($s['type']==='eraser') {
                 foreach ($lines as $id=>$segments) {
+                    if (--$remaining < 0) {
+                        throw new \DomainException('Das Arbeitslimit für die Vorschau ist erreicht.');
+                    }
                     if (!str_starts_with($id,($s['account'] ?? -1).':')) {
                         continue;
                     }
                     foreach ($segments as [$a,$b,$c,$d,$w]) {
+                        if (--$remaining < 0) {
+                            throw new \DomainException('Das Arbeitslimit für die Vorschau ist erreicht.');
+                        }
                         if (self::touches($x,$y,$u,$v,$a,$b,$c,$d,($w+$width)/2)) {
                             unset($lines[$id]);
                             break;

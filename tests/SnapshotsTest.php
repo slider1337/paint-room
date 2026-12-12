@@ -59,6 +59,49 @@ final class SnapshotsTest extends TestCase
         $this->snapshots->restore($fork,$id);
     }
 
+    public function testPrivateSwitchRevokesOnlyImplicitAccess(): void
+    {
+        $room=$this->rooms->create(self::OWNER,'Projekt',true);
+        $guest=['id'=>3,'name'=>'Gast','superadmin'=>false];
+        $this->db->signIn(13,'Gast');
+        $this->rooms->redeem(self::ARTIST,$this->rooms->invite($room,self::OWNER,'viewer'));
+        $live=new Room($this->db,$room);
+        $received=[];
+        $capture=static function(string $frame) use (&$received): void {$received[]=$frame;};
+        $ignore=static function(string $frame): void {};
+        $live->receive(1,'{"path":"user/login"}',self::OWNER,$ignore);
+        $live->receive(2,'{"path":"user/login"}',self::ARTIST,$ignore);
+        $live->receive(3,'{"path":"user/login"}',$guest,$capture);
+        $live->receive(1,'{"path":"room/visibility","data":{"visibility":0}}',self::OWNER,$ignore);
+        self::assertStringContainsString('access/lost',implode('',$received));
+        self::assertNull($this->rooms->role($room,$guest));
+        self::assertNotContains($room,array_column($this->rooms->directory($guest),'id'));
+        self::assertNotContains($room,array_column($this->rooms->visible($guest),'id'));
+        self::assertSame('viewer',$this->rooms->role($room,self::ARTIST));
+        $received=[];
+        $live->receive(3,'{"path":"user/login"}',$guest,$capture);
+        $live->receive(1,'{"path":"paint/clear"}',self::OWNER,$ignore);
+        self::assertSame([],$received);
+    }
+
+    public function testSnapshotLimitsKeepCanvasAndBackupsIntact(): void
+    {
+        $room='main';
+        $this->db->append($room,$this->stroke(1));
+        $id=$this->snapshots->save($room,'Anna');
+        self::assertSame($id,$this->snapshots->save($room,'Anna'));
+        $this->db->query('UPDATE snapshots SET bytes=?',[Snapshots::MAX_BYTES]);
+        try {
+            $this->snapshots->clear($room,true);
+            self::fail('Snapshot byte limit expected');
+        } catch (DomainException) {
+            self::assertCount(1,$this->snapshots->entries($room));
+            self::assertSame([$this->stroke(1)],iterator_to_array($this->db->picture($room)));
+        }
+        $this->snapshots->clear($room,false);
+        self::assertSame([] ,iterator_to_array($this->db->picture($room)));
+    }
+
     public function testAdministrationAndRoleHandover(): void
     {
         $id=$this->rooms->create(self::OWNER,'Atelier',true);

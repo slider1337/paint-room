@@ -104,6 +104,11 @@ final class EntryTest extends TestCase
         self::assertSame(204,$auth->handle($request('/auth/email/login','POST',http_build_query(self::FORM)))->getStatusCode());
         self::assertSame(400,$auth->handle($request('/auth/email/login','POST','email=no'))->getStatusCode());
         self::assertSame(403,$auth->handle($request('/auth/rooms','POST'))->getStatusCode());
+        self::assertSame(400,$auth->handle($request('/auth/rooms','POST','name=%FF&visibility=public',$session))->getStatusCode());
+        $this->db->query("INSERT INTO rooms(id,title,owner,public) VALUES('legacy',?,0,1)",["Alt\xff"]);
+        $listing=$auth->handle($request('/auth/rooms'));
+        self::assertSame(200,$listing->getStatusCode());
+        self::assertStringContainsString('Main',$listing->rawBody());
         $created=$auth->handle($request('/auth/rooms','POST','name=Atelier&visibility=private',$session));
         self::assertSame(201,$created->getStatusCode());
         $data=json_decode($created->rawBody(),true);

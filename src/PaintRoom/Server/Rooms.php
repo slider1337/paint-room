@@ -30,7 +30,7 @@ final readonly class Rooms
         $rows = $this->db->query('SELECT r.id,r.title,r.public,r.owner, (SELECT name FROM accounts WHERE id=r.owner) AS creator,
             (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,
             (SELECT role FROM artists WHERE room=r.id AND account=?) AS membership FROM rooms r WHERE r.public=1 OR r.owner=?
-            OR CAST(? AS INTEGER)=1 OR EXISTS(SELECT 1 FROM artists a WHERE a.room=r.id AND a.account=? AND a.role IN (\'viewer\',\'artist\',\'admin\')) ORDER BY r.title,r.id',
+            OR CAST(? AS INTEGER)=1 OR EXISTS(SELECT 1 FROM artists a WHERE a.room=r.id AND a.account=? AND a.granted=1 AND a.role IN (\'viewer\',\'artist\',\'admin\')) ORDER BY r.title,r.id',
             [$actor['id'],$actor['id'], (int)$actor['superadmin'], $actor['id']])->fetchAll(\PDO::FETCH_ASSOC);
         return $rows;
     }
@@ -44,12 +44,12 @@ final readonly class Rooms
         /** @var list<array<string,mixed>> $rows */
         $rows = $this->db->query("SELECT r.id,r.title,r.public,owner.name AS creator,
             CASE WHEN r.owner=? OR CAST(? AS INTEGER)=1 THEN 'admin' WHEN a.role IN ('observer','removed') THEN NULL
-                 WHEN r.id='main' AND CAST(? AS INTEGER)>0 THEN 'artist' ELSE a.role END AS role,
+                 WHEN a.granted=1 THEN a.role WHEN r.id='main' AND r.public=1 AND CAST(? AS INTEGER)>0 THEN 'artist' WHEN r.public=1 THEN a.role ELSE NULL END AS role,
             (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,v.visited,v.edited,p.avatars,
             COALESCE(p.artists,0) AS artists,COALESCE(p.viewers,0) AS viewers
             FROM rooms r LEFT JOIN accounts owner ON r.owner=owner.id LEFT JOIN artists a ON a.room=r.id AND a.account=?
             LEFT JOIN visits v ON v.room=r.id AND v.account=? LEFT JOIN presence p ON p.room=r.id
-            WHERE r.public=1 OR r.owner=? OR CAST(? AS INTEGER)=1 OR a.role IN ('admin','artist','viewer')
+            WHERE r.public=1 OR r.owner=? OR CAST(? AS INTEGER)=1 OR (a.granted=1 AND a.role IN ('admin','artist','viewer'))
             ORDER BY v.visited DESC,r.title,r.id",[$id,(int)($actor['superadmin'] ?? false),$id,$id,$id,$id,(int)($actor['superadmin'] ?? false)])->fetchAll(\PDO::FETCH_ASSOC);
         return $rows;
     }
@@ -58,18 +58,23 @@ final readonly class Rooms
     public function create(array $actor, string $title, bool $public): string
     {
         $title = trim($title);
-        if ($title === '' || strlen($title) > 160) {
-            throw new DomainException('Enter a room name of up to 160 bytes.');
+        if ($title === '' || strlen($title) > 160 || preg_match('//u',$title) !== 1) {
+            throw new DomainException('Bitte einen gültigen UTF-8-Raumnamen mit höchstens 160 Bytes eingeben.');
         }
         $id = bin2hex(random_bytes(12));
-        $this->db->query('INSERT INTO rooms(id,title,owner,public) VALUES(?,?,?,?)', [$id,$title,$actor['id'],(int)$public]);
+        $created = $this->db->query('INSERT INTO rooms(id,title,owner,public) SELECT ?,?,?,?
+            WHERE (SELECT COUNT(*) FROM rooms WHERE owner=?)<32 AND (SELECT COUNT(*) FROM rooms)<512',
+            [$id,$title,$actor['id'],(int)$public,$actor['id']])->rowCount();
+        if ($created === 0) {
+            throw new DomainException('Die maximale Raumanzahl ist erreicht.');
+        }
         return $id;
     }
 
     /** @param Actor $actor */
     public function role(string $room, array $actor): ?string
     {
-        $row = $this->db->query('SELECT owner,public,role FROM rooms LEFT JOIN artists ON room=id AND account=? WHERE id=?',
+        $row = $this->db->query('SELECT owner,public,role,granted FROM rooms LEFT JOIN artists ON room=id AND account=? WHERE id=?',
             [$actor['id'],$room])->fetch(\PDO::FETCH_ASSOC);
         if (!is_array($row)) {
             return null;
@@ -77,7 +82,7 @@ final readonly class Rooms
         if ($actor['superadmin'] || $row['owner'] === $actor['id']) {
             return 'admin';
         }
-        if (in_array($row['role'],['admin','viewer','artist'],true)) {
+        if ($row['granted'] === 1 && in_array($row['role'],['admin','viewer','artist'],true)) {
             return $row['role'];
         }
         return $room === 'main' && $row['public'] === 1 && $row['role'] !== 'removed' ? 'artist' : ($row['public'] === 1 ? 'viewer' : null);
@@ -105,7 +110,7 @@ final readonly class Rooms
             }
             $this->db->query("INSERT OR IGNORE INTO artists(room,account,role,color,palette) VALUES(?,?,?,'','[]')",
                 [$row['room'],$actor['id'],$row['role']]);
-            $this->db->query("UPDATE artists SET role=? WHERE room=? AND account=? AND role NOT IN ('artist','admin')",[$row['role'],$row['room'],$actor['id']]);
+            $this->db->query("UPDATE artists SET role=CASE WHEN granted=1 AND role IN ('artist','admin') THEN role ELSE ? END,granted=1 WHERE room=? AND account=?",[$row['role'],$row['room'],$actor['id']]);
             if ($row['role'] === 'viewer') {
                 $this->db->query('DELETE FROM invitations WHERE digest=?',[$hash]);
             }
@@ -166,7 +171,7 @@ final readonly class Rooms
                 }
                 $this->db->query('UPDATE rooms SET owner=? WHERE id=?',[$next,$room]);
             }
-            $this->db->query('UPDATE artists SET role=? WHERE room=? AND account=?',[$role,$room,$account]);
+            $this->db->query('UPDATE artists SET role=?,granted=1 WHERE room=? AND account=?',[$role,$room,$account]);
             if (in_array($role,['viewer','removed'],true)) {
                 $this->db->query("UPDATE artists SET color='',palette='[]' WHERE room=? AND account=?",[$room,$account]);
             } else {
