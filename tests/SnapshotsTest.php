@@ -73,7 +73,9 @@ final class SnapshotsTest extends TestCase
         $live->receive(2,'{"path":"user/login"}',self::ARTIST,$ignore);
         $live->receive(3,'{"path":"user/login"}',$guest,$capture);
         $live->receive(1,'{"path":"room/visibility","data":{"visibility":0}}',self::OWNER,$ignore);
-        self::assertStringContainsString('access/lost',implode('',$received));
+        $last = end($received);
+        self::assertIsString($last);
+        self::assertSame(['path'=>'access/lost','data'=>null],json_decode($last,true,flags: JSON_THROW_ON_ERROR));
         self::assertNull($this->rooms->role($room,$guest));
         self::assertNotContains($room,array_column($this->rooms->directory($guest),'id'));
         self::assertNotContains($room,array_column($this->rooms->visible($guest),'id'));
