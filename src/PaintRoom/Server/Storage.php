@@ -90,8 +90,7 @@ final readonly class Storage
                     ALTER TABLE snapshots ADD COLUMN bytes INTEGER NOT NULL DEFAULT 0;
                     ALTER TABLE snapshots ADD COLUMN frames INTEGER NOT NULL DEFAULT 0;
                     UPDATE snapshots SET bytes=length(image)+coalesce((SELECT sum(length(CAST(frame AS BLOB))) FROM snapshot_frames WHERE snapshot=snapshots.id),0),
-                        frames=(SELECT count(*) FROM snapshot_frames WHERE snapshot=snapshots.id);
-                    CREATE TABLE work_windows(scope TEXT NOT NULL,kind TEXT NOT NULL,window INTEGER NOT NULL,used INTEGER NOT NULL,PRIMARY KEY(scope,kind))");
+                        frames=(SELECT count(*) FROM snapshot_frames WHERE snapshot=snapshots.id)");
             }
             if ($this->query("SELECT 1 FROM pragma_table_info('accounts') WHERE name='social_provider'")->fetchColumn() !== false) {
                 return;
@@ -184,27 +183,18 @@ final readonly class Storage
         return $row === false ? ['frames'=>0,'bytes'=>0,'revision'=>0] : $row;
     }
 
-    /** Fixed windows shared by all connections, including after reconnects. */
-    public function charge(string $scope,string $kind,int $cost,int $limit,int $seconds): void
+    public function checkCanvasSize(string $room): void
     {
-        $window = intdiv(time(),$seconds);
-        $used = $this->query('INSERT INTO work_windows SELECT ?,?,?,CAST(? AS INTEGER) WHERE CAST(? AS INTEGER)<=CAST(? AS INTEGER)
-            ON CONFLICT(scope,kind) DO UPDATE SET window=excluded.window,
-                used=CASE WHEN window=excluded.window THEN used+excluded.used ELSE excluded.used END
-            WHERE window<>excluded.window OR used+excluded.used<=CAST(? AS INTEGER)',
-            [$scope,$kind,$window,$cost,$cost,$limit,$limit])->rowCount();
-        if ($used === 0) {
-            throw new \DomainException('Arbeitslimit erreicht. Bitte kurz warten.');
+        $usage = $this->usage($room);
+        if ($usage['frames'] > self::MAX_FRAMES || $usage['bytes'] > self::MAX_BYTES) {
+            throw new \DomainException('Dieser Altbestand überschreitet das Wiedergabelimit.');
         }
     }
 
     /** @return iterable<string> */
     public function picture(string $room): iterable
     {
-        $usage = $this->usage($room);
-        if ($usage['frames'] > self::MAX_FRAMES || $usage['bytes'] > self::MAX_BYTES) {
-            throw new \DomainException('Dieser Altbestand überschreitet das Wiedergabelimit.');
-        }
+        $this->checkCanvasSize($room);
         $query = $this->db->prepare("SELECT frame FROM strokes s WHERE room=? AND NOT EXISTS (SELECT 1 FROM actions a WHERE a.room=s.room AND a.account=json_extract(CASE WHEN json_valid(s.frame) THEN s.frame END, '$.data.account') AND a.gesture=json_extract(CASE WHEN json_valid(s.frame) THEN s.frame END, '$.data.gesture') AND a.undone<>0) ORDER BY seq");
         $query->execute([$room]);
         while (is_string($frame = $query->fetchColumn())) {

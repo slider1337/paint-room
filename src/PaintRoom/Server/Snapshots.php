@@ -48,7 +48,6 @@ final readonly class Snapshots
      */
     private function capture(string $room,string $kind,?string $author=null,?\Closure $change=null): int
     {
-        $this->db->charge($room,'snapshot',1,6,60);
         $usage = $this->db->usage($room);
         $this->checkCapacity($room,0);
         $frames = iterator_to_array($this->db->picture($room),false);
@@ -126,7 +125,6 @@ final readonly class Snapshots
      */
     public function fork(string $room,int $id,array $actor,string $name,int $visibility): string
     {
-        $this->db->charge($room,'fork',1,6,60);
         return $this->db->write(function () use ($room,$id,$actor,$name,$visibility): string {
             $this->frameCount($room,$id);
             $rooms=new Rooms($this->db);
