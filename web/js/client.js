@@ -76,7 +76,9 @@ let replaying = true;
 let replacingPicture = false;
 const online = new Map();
 const cursors = new Map();
-const picture = [];
+let picture = [];
+let transfer;
+let animation;
 const pending = [];
 let socket;
 let zoom = 1;
@@ -141,7 +143,8 @@ function updateRoom(data) {
     manage.state(data.role,visibility);
     watchers=data.watchers ?? 0;
     const {role,rules,palettes} = state;
-    canDraw = role !== 'viewer';
+    canDraw = !transfer && role !== 'viewer';
+    element('manual-redraw').hidden=role!=='admin';
     for (const [key,id] of Object.entries(tools)) {
         element(id).hidden = rules[key] === false;
         element(id).disabled = !canDraw;
@@ -257,29 +260,82 @@ function draw(stroke) {
     }
 }
 
-function repaint() {
-    const strokes=[...picture,...pending];
-    if (gesture?.preview) strokes.push(gesture.preview);
+function visibleStrokes(strokes) {
     const visible=[];
     for (const stroke of strokes) {
         if (stroke.type !== 'eraser') { visible.push(stroke); continue; }
         const erased = new Set(visible.filter(s => s.account === stroke.account && touchesStroke(stroke,s)).map(s=>s.gesture));
         for (let i=visible.length-1;i>=0;i--) if (visible[i].account===stroke.account && erased.has(visible[i].gesture)) visible.splice(i,1);
     }
+    return visible;
+}
+
+function repaint() {
+    const strokes=picture.concat(pending);
+    if (gesture?.preview) strokes.push(gesture.preview);
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    visible.forEach(draw);
+    visibleStrokes(strokes).forEach(draw);
+}
+
+function stopAnimation() {
+    if (animation===undefined) return;
+    cancelAnimationFrame(animation);
+    animation=undefined;
+    repaint();
+}
+
+function animatePicture() {
+    stopAnimation();
+    const strokes=visibleStrokes(picture);
+    if (!strokes.length) return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    const start=performance.now();
+    let index=0;
+    function advance(now) {
+        const end=Math.min(strokes.length,Math.ceil(strokes.length*(now-start)/1800));
+        while (index<end) draw(strokes[index++]);
+        if (index<strokes.length) animation=requestAnimationFrame(advance);
+        else {animation=undefined;repaint();}
+    }
+    animation=requestAnimationFrame(advance);
+}
+
+function acceptPart(data) {
+    if (!transfer || transfer.version!==data.version) return;
+    for (const raw of data.frames) transfer.frames.push(JSON.parse(raw).data);
+    if (!data.done) {
+        if (live) socket.send('next:'+data.version);
+        else send('paint/next',data.version);
+        return;
+    }
+    let frames=transfer.frames;
+    for (const event of transfer.events) {
+        if (event.path==='paint') frames.push(event.data);
+        else if (event.path==='paint/clear') frames=[];
+        else frames=frames.filter(s=>s.account!==event.data.account || s.gesture!==event.data.gesture);
+    }
+    transfer=null;
+    picture=frames;
+    canDraw=!live && !!state && state.role!=='viewer';
+    repaint();
+    connected();
 }
 
 function receive({path,data}) {
+    if (path.startsWith('paint/')) stopAnimation();
+    if (transfer && ['paint','paint/undo','paint/clear'].includes(path)) {
+        transfer.events.push({path,data});
+        return;
+    }
     switch (path) {
-    case 'live/title': replacingPicture=false;connected();element('room-name').textContent=data.title; break;
+    case 'live/title': replacingPicture=false;element('room-name').textContent=data.title; break;
     case 'live/count': watchers=data.watchers; presence(); break;
     case 'live/presence':
         online.clear();
         data.artists.forEach(p=>online.set(p.account,p.name));
         watchers=data.viewers;
         state={palettes:data.artists}; presence(); break;
-    case 'room/state': connected();replaying=false; updateRoom(data); break;
+    case 'room/state': if (!transfer) connected();replaying=false; updateRoom(data); break;
     case 'access/lost': location.replace('/'); break;
     case 'room/admin': manage.members(data.members); break;
     case 'room/snapshots': manage.entries(data); break;
@@ -303,7 +359,7 @@ function receive({path,data}) {
     case 'text': manage.error(data.text); if (!element('management').hidden) send('room/state'); notify(data.text); status.value=data.text; submit.disabled=false; break;
     case 'user/login': {
         replacingPicture=false;
-        online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; saved=0; replaying=true; repaint();
+        online.clear(); cursors.clear(); pending.length=0; gesture=null; saved=0; replaying=true;
         send('room/list'); send('room/state'); form.hidden=true; room.hidden= !element('management').hidden;
         if (sessionStorage.getItem('snapshot-created')===roomId) {sessionStorage.removeItem('snapshot-created');notify('Neuer Raum aus dem Zwischenstand angelegt.');}
         break;
@@ -311,6 +367,12 @@ function receive({path,data}) {
     case 'user/add': online.set(data.account,data.username); send('room/state'); break;
     case 'user/remove': online.delete(data.account); cursors.delete(data.account); presence(); placeCursors(); break;
     case 'cursor': if (data.account!==accountId) { cursors.set(data.account,{...data,at:Date.now()}); placeCursors(); } break;
+    case 'paint/sync':
+        transfer={version:data.version,frames:[],events:[]};canDraw=false;
+        pending.length=0;gesture=null;
+        break;
+    case 'paint/part': acceptPart(data);break;
+    case 'paint/animate': if (!transfer) animatePicture();break;
     case 'paint/replay-start': replacingPicture=true;break;
     case 'paint/replay-end': replacingPicture=false;repaint();break;
     case 'paint/undo': {
@@ -352,30 +414,38 @@ function receive({path,data}) {
     }
 }
 
-let retryTimer, retryDelay=1000, interrupted=false, connecting=false;
-function reconnect() {
-    canDraw=false;gesture=null;pinch=null;touches.clear();pending.length=0;repaint();
+let interrupted=false, connecting=false;
+const retryButton=element('retry-connection');
+function disconnected() {
+    stopAnimation();
+    transfer=null;
+    canDraw=false;gesture=null;pinch=null;touches.clear();pending.length=0;
     manage.disconnect();elToolbar(true);
     interrupted=true;
-    element('network-status').value='Keine Verbindung. Du siehst den letzten Stand – Zeichnen geht wieder, sobald du online bist.';
-    clearTimeout(retryTimer);retryTimer=setTimeout(enterRoom,retryDelay);retryDelay=Math.min(30000,retryDelay*2);
+    element('network-status').value='Verbindung unterbrochen. Der letzte Bildstand bleibt sichtbar.';
+    retryButton.hidden=false;
+    retryButton.disabled=false;
 }
 function elToolbar(disabled) {element('toolbar').inert=disabled; element('menu').disabled=disabled; element('invite-open').disabled=disabled;}
 function connected() {
+    retryButton.hidden=true;
     if (!interrupted) return;
-    interrupted=false;retryDelay=1000;clearTimeout(retryTimer);elToolbar(false);
-    element('network-status').value='Wieder verbunden.';
-    setTimeout(()=>{if (!interrupted) element('network-status').value='';},2000);
+    interrupted=false;elToolbar(false);
+    element('network-status').value='';
 }
-window.addEventListener('offline',()=>{
-    if (socket && socket.readyState<WebSocket.CLOSING) {
-        socket.close();reconnect();
-    }
-});
-window.addEventListener('online',()=>{if (interrupted) {clearTimeout(retryTimer);enterRoom();}});
+retryButton.onclick=()=>enterRoom();
+window.addEventListener('offline',()=>{if (socket) socket.close();});
+window.addEventListener('online',()=>{if (interrupted) enterRoom();});
+function bindSocket(open) {
+    const current=new WebSocket(endpoint);
+    socket=current;
+    current.onopen=()=>{if (current===socket) open();};
+    current.onmessage=event=>{if (current===socket) receive(JSON.parse(event.data));};
+    current.onclose=()=>{if (current===socket) disconnected();};
+}
 async function enterRoom() {
     if (connecting || (interrupted && socket && socket.readyState<WebSocket.CLOSING)) return;
-    connecting=true;
+    connecting=true;retryButton.disabled=true;
     submit.disabled = true;
     try {
         if (location.hash==='#confirm-facebook') {
@@ -390,10 +460,7 @@ async function enterRoom() {
             element('visibility').textContent='● Live';
             element('fullscreen').onclick=()=>document.fullscreenElement ? document.exitFullscreen() : room.requestFullscreen();
             endpoint.pathname=location.pathname+'/socket';
-            socket=new WebSocket(endpoint);
-            socket.onopen=()=>{element('live-note').textContent='Du schaust live zu. Neue Striche erscheinen hier sofort.';picture.length=0;repaint();socket.send('watch-delta');};
-            socket.onmessage=event=>receive(JSON.parse(event.data));
-            socket.onclose=reconnect;
+            bindSocket(()=>{element('live-note').textContent='Du schaust live zu.';socket.send('watch-delta');});
             return;
         }
         const mail=location.hash.match(/^#(verify|reset)=([a-f0-9]{64})$/);
@@ -404,7 +471,7 @@ async function enterRoom() {
         if (query.has('public')) {await overview(account);return;}
         if (!account) {
             localStorage.removeItem('paint-room-overview');room.hidden=true;form.hidden=false;
-            interrupted=false;clearTimeout(retryTimer);element('network-status').value='';
+            interrupted=false;retryButton.hidden=true;element('network-status').value='';
             if (query.has('room')) sessionStorage.setItem('return-room','/?room='+roomId);
             const providers = await fetch('/auth/providers', {cache: 'no-store'});
             if (!providers.ok) throw new Error();
@@ -446,12 +513,9 @@ async function enterRoom() {
         accountId = account.id;
         submit.textContent = 'Erneut beitreten als ' + account.name;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
-        socket = new WebSocket(endpoint);
-        socket.onopen = () => socket.send(JSON.stringify({path: 'user/login',data:{delta:true}}));
-        socket.onmessage = event => receive(JSON.parse(event.data));
-        socket.onclose=reconnect;
+        bindSocket(()=>socket.send(JSON.stringify({path:'user/login',data:{delta:true}})));
     } catch {
-        if (interrupted) {reconnect();return;}
+        if (interrupted) {disconnected();return;}
         status.value = 'Verbindung fehlgeschlagen. Versuch es erneut.';
         submit.textContent = 'Erneut versuchen';
         submit.disabled = false;
@@ -580,7 +644,9 @@ element('minus').onclick=()=>setView(zoom/1.2,pan.x,pan.y);
 element('plus').onclick=()=>setView(zoom*1.2,pan.x,pan.y);
 window.addEventListener('resize',()=>setView(zoom,pan.x,pan.y));
 
+let cursorExpiry;
 function placeCursors() {
+    clearTimeout(cursorExpiry);
     if (!state) return;
     const table=element('table').getBoundingClientRect();
     const rect=canvas.getBoundingClientRect();
@@ -608,9 +674,16 @@ function placeCursors() {
         marker.style.top=Math.max(0,Math.min(table.height-marker.offsetHeight,y))+'px';
         marker.onclick=()=>setView(zoom,pan.x+table.width/2-x,pan.y+table.height/2-y);
     }
+    if (cursors.size) {
+        const oldest=Math.min(...Array.from(cursors.values(),c=>c.at));
+        cursorExpiry=setTimeout(placeCursors,Math.max(1,oldest+5001-Date.now()));
+    }
     for (const marker of [...overlay.children]) if (!cursors.has(Number(marker.id.slice(7)))) marker.remove();
 }
-setInterval(()=>{if (!room.hidden) {placeCursors();presence();}},1000);
+element('manual-redraw').onclick=()=>{
+    element('actions').hidePopover();
+    send('paint/redraw');
+};
 function publish(end, action=gesture, text) {
     const stroke={type:action.tool,color:action.color,width:action.width,gesture:action.id,account:accountId,
         positionStart:action.start,positionEnd:end};
@@ -625,6 +698,7 @@ function fingers() {
     return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
 }
 canvas.onpointerdown=event=>{
+    stopAnimation();
     if (event.button!==0) return;
     canvas.setPointerCapture(event.pointerId);
     touches.set(event.pointerId,{x:event.clientX,y:event.clientY});

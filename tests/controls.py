@@ -162,7 +162,13 @@ def check_live(browser, url, web):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/live/main", lambda route: route.fulfill(path=web / "index.html", content_type="text/html"))
 
+    sockets = []
+    def stroke(x):
+        return {"path":"paint","data":{"type":"pencil","color":"#2e9e4f",
+                "positionStart":{"x":x,"y":20},"positionEnd":{"x":x,"y":40}}}
+
     def connection(socket):
+        sockets.append(socket)
         def receive(message):
             messages.append(message)
             if message != "watch-delta":
@@ -170,8 +176,8 @@ def check_live(browser, url, web):
             for path, data in [
                 ("live/title", {"title":"Freies Atelier"}),
                 ("live/presence", {"artists":[], "viewers":1, "watchers":1}),
-                ("paint", {"type":"pencil", "color":"#2e9e4f", "positionStart":{"x":5,"y":5},
-                           "positionEnd":{"x":45,"y":45}}),
+                ("paint/sync", {"version":1}),
+                ("paint/part", {"version":1,"frames":[json.dumps(stroke(10))],"done":False}),
             ]:
                 socket.send(json.dumps({"path":path, "data":data}))
         socket.on_message(receive)
@@ -182,8 +188,25 @@ def check_live(browser, url, web):
     expect(page.locator("#meta")).to_contain_text("1 schauen live zu")
     expect(page.locator("#toolbar")).to_be_hidden()
     expect(page.locator("#fullscreen")).to_be_visible()
-    page.wait_for_function("document.querySelector('canvas').getContext('2d').getImageData(20,20,1,1).data[3] > 0")
-    assert messages == ["watch-delta"]
+    def alpha(x):
+        return f"document.querySelector('canvas').getContext('2d').getImageData({x},50,1,1).data[3]"
+    for _ in range(100):
+        if "next:1" in messages:
+            break
+        page.wait_for_timeout(20)
+    assert messages == ["watch-delta","next:1"]
+    assert page.evaluate(alpha(20)) == 0
+    sockets[0].send(json.dumps(stroke(25)))
+    sockets[0].send(json.dumps({"path":"paint/part","data":{"version":1,"frames":[],"done":True}}))
+    page.wait_for_function(alpha(20) + " > 0 && " + alpha(50) + " > 0")
+    sockets[0].close()
+    expect(page.locator("#retry-connection")).to_be_visible()
+    page.wait_for_timeout(1200)
+    assert len(sockets) == 1
+    assert page.evaluate(alpha(50)) > 0
+    page.locator("#retry-connection").click()
+    expect(page.locator("#retry-connection")).to_be_disabled()
+    assert page.evaluate(alpha(50)) > 0
     assert not errors, errors
     page.close()
 

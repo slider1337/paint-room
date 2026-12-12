@@ -77,7 +77,9 @@ $worker->onWorkerStart = static function (Worker $worker): void {
         [$token,$roomId] = $sessions[$client->id];
         $room = $rooms[$roomId];
         if ($token === null) {
-            if ($frame === 'watch' || $frame === 'watch-delta') {
+            if (preg_match('/^next:([0-9]+)$/D',$frame,$match)) {
+                $room->nextPart($client->id,(int)$match[1]);
+            } elseif ($frame === 'watch' || $frame === 'watch-delta') {
                 if (!$room->watch($client->id,static function (string $message) use ($client): void {
                     if ($client->send($message) === false) {
                         $client->close();

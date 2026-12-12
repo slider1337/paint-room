@@ -15,3 +15,5 @@
 #install-card {margin:16px auto;max-width:680px} #install-card button {margin-right:8px}
 #app-update,#network-status:not(:empty) {position:fixed;z-index:4;left:50%;transform:translateX(-50%);background:var(--pr-toast-bg);color:white;padding:10px 16px;border-radius:12px;width:max-content;max-width:94vw}
 #network-status {top:64px} #app-update {bottom:16px}
+
+#retry-connection {position:fixed;z-index:5;top:118px;left:50%;transform:translateX(-50%)}

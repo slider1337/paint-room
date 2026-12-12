@@ -21,6 +21,9 @@ final class Room
 
     /** @var array<int,bool> */
     private array $deltaClients = [];
+    /** @var array<int,array{int,\SplTempFileObject,int}> */
+    private array $transfers = [];
+    private int $transferId = 0;
     private readonly Rooms $rooms;
 
     /** @param Closure(string):void $send */
@@ -33,9 +36,7 @@ final class Room
         $this->deltaClients[$id] = $delta;
         $this->watchers[$id] = $send;
         $send(self::message('live/title',['title'=>$title]));
-        foreach ($this->storage->picture($this->roomId) as $frame) {
-            $send($frame);
-        }
+        $this->sendPicture($id,$send);
         $this->livePresence();
         return true;
     }
@@ -97,6 +98,14 @@ final class Room
                 return;
             }
             if (!isset($this->members[$id])) {
+                return;
+            }
+            if ($path === 'paint/next' && is_int($data)) {
+                $this->nextPart($id,$data);
+                return;
+            }
+            if ($path === 'paint/redraw' && $role === 'admin') {
+                $this->broadcast(null,self::message('paint/animate'));
                 return;
             }
             if (is_string($path) && str_starts_with($path,'room/')) {
@@ -253,6 +262,54 @@ final class Room
         }
     }
 
+    /** @param Closure(string):void $send */
+    private function sendPicture(int $id,Closure $send): void
+    {
+        if (!($this->deltaClients[$id] ?? false)) {
+            foreach ($this->storage->picture($this->roomId) as $frame) {
+                $send($frame);
+            }
+            return;
+        }
+
+        // Capture a consistent baseline. Large transfers spill to a temporary file.
+        // No SQLite cursor or write lock survives the WebSocket callback.
+        $file = new \SplTempFileObject();
+        foreach ($this->storage->picture($this->roomId) as $frame) {
+            $file->fwrite($frame."\n");
+        }
+        $length=$file->ftell();
+        $file->rewind();
+        $version = ++$this->transferId;
+        $this->transfers[$id] = [$version,$file,$length];
+        $send(self::message('paint/sync',['version'=>$version]));
+        $this->nextPart($id,$version);
+    }
+
+    public function nextPart(int $id,int $version): void
+    {
+        $transfer = $this->transfers[$id] ?? null;
+        $send = $this->watchers[$id] ?? $this->members[$id]['send'] ?? null;
+        if ($transfer === null || $transfer[0] !== $version || $send === null) {
+            return;
+        }
+        $file = $transfer[1];
+        $frames = [];
+        $bytes = 0;
+        while ($file->ftell() < $transfer[2] && $bytes < 49152) {
+            $line = $file->fgets();
+            if ($line !== '') {
+                $frames[] = rtrim($line,"\n");
+                $bytes += strlen($line);
+            }
+        }
+        $done = $file->ftell() >= $transfer[2];
+        if ($done) {
+            unset($this->transfers[$id]);
+        }
+        $send(self::message('paint/part',['version'=>$version,'frames'=>$frames,'done'=>$done]));
+    }
+
     private function undo(int $account,string $gesture): void
     {
         $message = self::message('paint/undo',['account'=>$account,'gesture'=>$gesture]);
@@ -280,18 +337,28 @@ final class Room
 
     private function replay(): void
     {
-        $this->broadcast(null,self::message('paint/replay-start'));
-        $this->broadcast(null,self::message('paint/clear'));
-        foreach ($this->storage->picture($this->roomId) as $frame) {
-            $this->broadcast(null,$frame);
+        foreach ($this->watchers as $id=>$send) {
+            $this->replacePicture($id,$send);
         }
-        $this->broadcast(null,self::message('paint/replay-end'));
+        foreach ($this->members as $id=>$member) {
+            $this->replacePicture($id,$member['send']);
+        }
+    }
+
+    /** @param Closure(string):void $send */
+    private function replacePicture(int $id,Closure $send): void
+    {
+        if (!($this->deltaClients[$id] ?? false)) {
+            $send(self::message('paint/clear'));
+        }
+        $this->sendPicture($id,$send);
     }
 
     private function refreshAccess(): void
     {
         if ($this->rooms->liveTitle($this->roomId)===null) {
-            foreach ($this->watchers as $send) {
+            foreach ($this->watchers as $id=>$send) {
+                unset($this->transfers[$id]);
                 $send(self::message('access/lost'));
             }
             $this->watchers=[];
@@ -300,7 +367,7 @@ final class Room
             $actor=['id'=>$member['account'],'name'=>$member['name'],'superadmin'=>$member['superadmin']];
             if ($this->rooms->role($this->roomId,$actor)===null) {
                 ($member['send'])(self::message('access/lost'));
-                unset($this->members[$id],$this->lastCursor[$id]);
+                unset($this->members[$id],$this->lastCursor[$id],$this->transfers[$id]);
             }
         }
         $this->broadcast(null,self::message('room/refresh'));
@@ -318,9 +385,7 @@ final class Room
         $this->members[$id] = ['account' => $account, 'name' => $name, 'superadmin'=>$superadmin, 'send' => $send];
         $this->storage->query('INSERT INTO visits(account,room,visited) VALUES(?,?,?) ON CONFLICT(account,room) DO UPDATE SET visited=excluded.visited',[$account,$this->roomId,time()]);
         $send(self::message('user/login', ['username' => $name]));
-        foreach ($this->storage->picture($this->roomId) as $paint) {
-            $send($paint);
-        }
+        $this->sendPicture($id,$send);
         if ($firstConnection) {
             $this->broadcast($id, self::message('user/add', ['username' => $name, 'account' => $account, 'isMe' => false]));
         }
@@ -331,7 +396,7 @@ final class Room
 
     public function leave(int $id): void
     {
-        unset($this->deltaClients[$id]);
+        unset($this->deltaClients[$id],$this->transfers[$id]);
         if (isset($this->watchers[$id])) {
             unset($this->watchers[$id]);
             if ($this->watchers === []) {
@@ -345,7 +410,7 @@ final class Room
         }
         $name = $this->members[$id]['name'];
         $account = $this->members[$id]['account'];
-        unset($this->members[$id],$this->lastCursor[$id]);
+        unset($this->members[$id],$this->lastCursor[$id],$this->transfers[$id]);
         if (!in_array($account, array_column($this->members, 'account'), true)) {
             $this->rooms->depart($this->roomId,$account);
             $this->broadcast($id, self::message('user/remove', ['username' => $name, 'account' => $account]));

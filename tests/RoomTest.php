@@ -127,6 +127,27 @@ final class RoomTest extends TestCase
         self::assertCount(4, $this->messages[3]);
     }
 
+    public function testLivePictureArrivesInRequestedParts(): void
+    {
+        $frame=json_encode($this->stroke(1),JSON_THROW_ON_ERROR);
+        // Keep the first batch large enough to exercise acknowledgement.
+        $this->storage->append('main',$frame.str_repeat(' ',49152));
+        $this->storage->append('main',$frame);
+        $messages=[];
+        $send=static function(string $message) use (&$messages): void {
+            /** @var array{path:string,data:array{version?:int,done?:bool,frames?:list<string>}} $decoded */
+            $decoded=json_decode($message,true,flags: JSON_THROW_ON_ERROR);
+            $messages[]=$decoded;
+        };
+        $this->room->watch(4,$send,true);
+        self::assertSame('paint/sync',$messages[1]['path'] ?? null);
+        self::assertSame(false,$messages[2]['data']['done'] ?? null);
+        $version=$messages[1]['data']['version'] ?? null;
+        self::assertIsInt($version);
+        $this->room->nextPart(4,$version);
+        self::assertSame(['version'=>$version,'frames'=>[$frame],'done'=>true],$messages[array_key_last($messages)]['data'] ?? null);
+    }
+
     public function testUndoSendsOnlyGestureToDeltaClient(): void
     {
         $this->send(1,'{"path":"user/login","data":{"delta":true}}');
