@@ -152,12 +152,13 @@ final readonly class Storage
         });
     }
 
-    public function history(string $room, int $account, bool $redo): bool
+    public function history(string $room, int $account, bool $redo): ?string
     {
         $order = $redo ? 'ASC' : 'DESC';
-        return $this->query("UPDATE actions SET undone=? WHERE seq=(SELECT seq FROM actions
-            WHERE room=? AND account=? AND undone=? ORDER BY seq $order LIMIT 1)",
-            [(int)!$redo,$room,$account,(int)$redo])->rowCount() > 0;
+        $gesture = $this->query("UPDATE actions SET undone=? WHERE seq=(SELECT seq FROM actions
+            WHERE room=? AND account=? AND undone=? ORDER BY seq $order LIMIT 1) RETURNING gesture",
+            [(int)!$redo,$room,$account,(int)$redo])->fetchColumn();
+        return is_string($gesture) ? $gesture : null;
     }
 
     public function clear(string $room): void

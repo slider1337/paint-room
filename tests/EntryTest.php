@@ -154,9 +154,9 @@ final class EntryTest extends TestCase
     public function testRealPreviewWithShapesAndOwnEraser(): void
     {
         $preview=new Preview($this->db);
-        foreach (['shape','line','eraser'] as $i=>$type) {
+        foreach (['shape','line','eraser','fill','text'] as $i=>$type) {
             $this->db->append('main',json_encode(['data'=>['account'=>$i===1?2:1,'gesture'=>'s'.$i,'width'=>8,
-                'type'=>$type,'color'=>$i===1?'#112233':'#aabbcc','positionStart'=>['x'=>1,'y'=>2],'positionEnd'=>['x'=>30,'y'=>50]]],JSON_THROW_ON_ERROR));
+                'type'=>$type,'text'=>'Grüße','color'=>$i===1?'#112233':'#aabbcc','positionStart'=>['x'=>1,'y'=>2],'positionEnd'=>['x'=>30,'y'=>50]]],JSON_THROW_ON_ERROR));
         }
         $image=$preview->image('main');
         self::assertSame('WEBP',substr($image,8,4));

@@ -26,6 +26,11 @@ def room_connection(socket, messages):
                 "palettes": [{"account": 1, "name": "Mia", "color": "#2e9e4f",
                               "palette": json.dumps(["#2e9e4f", "#f2c230"])}],
             })
+        elif event["path"] == "paint":
+            send("paint", event["data"])
+        elif event["path"] == "paint/undo":
+            last = next(m["data"] for m in reversed(messages) if m["path"] == "paint")
+            send("paint/undo", {"account": 1, "gesture": last["gesture"]})
         elif event["path"] in ("room/snapshots","room/snapshot-save"):
             send("room/snapshots", {"entries":[{"id":7,"name":"Erste Skizze","kind":"manual","created":1000,"author":"Mia"}],
                                     "selected":7,"action":event["path"]})
@@ -94,6 +99,26 @@ def check_controls(browser, url, width):
     page.wait_for_function("document.querySelector('#tool-line').getAttribute('aria-pressed') === 'true'")
     assert any(m["path"] == "paint" and m["data"]["type"] == "line"
                and m["data"]["width"] == 14 for m in messages)
+    def choose(tool, label):
+        if width == 390:
+            page.locator("#more-tools").click()
+            page.locator("#extras").get_by_role("button", name=label, exact=True).click()
+        else:
+            page.locator("#tool-" + tool).click()
+        page.keyboard.press("Escape")
+
+    choose("fill", "Füllen")
+    page.mouse.click(x - 25, y + 30)
+    pixel = "document.querySelector('canvas').getContext('2d').getImageData(5,5,1,1).data[3]"
+    page.wait_for_function(pixel + " === 255")
+    page.locator("#undo").click()
+    page.wait_for_function(pixel + " === 0")
+    choose("text", "Text")
+    page.mouse.click(x, y)
+    page.locator("#canvas-text").fill("Grüße")
+    page.get_by_role("button", name="Einfügen").click()
+    page.wait_for_timeout(100)
+    assert any(m["path"] == "paint" and m["data"].get("text") == "Grüße" for m in messages)
     page.locator("#menu").click()
     page.locator("#snapshots-open").click()
     page.locator("#snapshot-save").click()
@@ -137,16 +162,22 @@ def check_live(browser, url, web):
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.route("**/live/main", lambda route: route.fulfill(path=web / "index.html", content_type="text/html"))
 
+    sockets = []
+    def stroke(x):
+        return {"path":"paint","data":{"type":"pencil","color":"#2e9e4f",
+                "positionStart":{"x":x,"y":20},"positionEnd":{"x":x,"y":40}}}
+
     def connection(socket):
+        sockets.append(socket)
         def receive(message):
             messages.append(message)
-            if message != "watch":
+            if message != "watch-delta":
                 return
             for path, data in [
                 ("live/title", {"title":"Freies Atelier"}),
                 ("live/presence", {"artists":[], "viewers":1, "watchers":1}),
-                ("paint", {"type":"pencil", "color":"#2e9e4f", "positionStart":{"x":5,"y":5},
-                           "positionEnd":{"x":45,"y":45}}),
+                ("paint/sync", {"version":1}),
+                ("paint/part", {"version":1,"frames":[json.dumps(stroke(10))],"done":False}),
             ]:
                 socket.send(json.dumps({"path":path, "data":data}))
         socket.on_message(receive)
@@ -157,8 +188,25 @@ def check_live(browser, url, web):
     expect(page.locator("#meta")).to_contain_text("1 schauen live zu")
     expect(page.locator("#toolbar")).to_be_hidden()
     expect(page.locator("#fullscreen")).to_be_visible()
-    page.wait_for_function("document.querySelector('canvas').getContext('2d').getImageData(20,20,1,1).data[3] > 0")
-    assert messages == ["watch"]
+    def alpha(x):
+        return f"document.querySelector('canvas').getContext('2d').getImageData({x},50,1,1).data[3]"
+    for _ in range(100):
+        if "next:1" in messages:
+            break
+        page.wait_for_timeout(20)
+    assert messages == ["watch-delta","next:1"]
+    assert page.evaluate(alpha(20)) == 0
+    sockets[0].send(json.dumps(stroke(25)))
+    sockets[0].send(json.dumps({"path":"paint/part","data":{"version":1,"frames":[],"done":True}}))
+    page.wait_for_function(alpha(20) + " > 0 && " + alpha(50) + " > 0")
+    sockets[0].close()
+    expect(page.locator("#retry-connection")).to_be_visible()
+    page.wait_for_timeout(1200)
+    assert len(sockets) == 1
+    assert page.evaluate(alpha(50)) > 0
+    page.locator("#retry-connection").click()
+    expect(page.locator("#retry-connection")).to_be_disabled()
+    assert page.evaluate(alpha(50)) > 0
     assert not errors, errors
     page.close()
 

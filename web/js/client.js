@@ -66,16 +66,19 @@ function notify(message) {
 }
 
 const mobile = matchMedia('(max-width:599px)');
-const tools = {pencil:'tool-pen', eraser:'tool-erase', line:'tool-line', shape:'tool-shape'};
+const tools = {pencil:'tool-pen', eraser:'tool-erase', line:'tool-line', shape:'tool-shape', brush:'tool-brush', fill:'tool-fill', text:'tool-text'};
 let activeTool = 'pencil';
 let width = 8;
 let currentColor;
 let state;
 let saved = 0;
 let replaying = true;
+let replacingPicture = false;
 const online = new Map();
 const cursors = new Map();
-const picture = [];
+let picture = [];
+let transfer;
+let animation;
 const pending = [];
 let socket;
 let zoom = 1;
@@ -140,14 +143,15 @@ function updateRoom(data) {
     manage.state(data.role,visibility);
     watchers=data.watchers ?? 0;
     const {role,rules,palettes} = state;
-    canDraw = role !== 'viewer';
+    canDraw = !transfer && role !== 'viewer';
+    element('manual-redraw').hidden=role!=='admin';
     for (const [key,id] of Object.entries(tools)) {
         element(id).hidden = rules[key] === false;
         element(id).disabled = !canDraw;
     }
     element('toolbar').hidden = !canDraw;
     for (const id of ['clear','settings-open']) element(id).hidden = role !== 'admin';
-    for (const key of ['pencil','brush','change','exclusive','line','shape','eraser']) element(key).checked = rules[key] ?? true;
+    for (const key of ['pencil','brush','change','exclusive','line','shape','eraser','fill','text']) element(key).checked = rules[key] ?? true;
     element('color-mode').value=rules.size?'fixed':'free';
     element('size-label').hidden=!rules.size;
     element('size').value = rules.size || 3;
@@ -202,10 +206,45 @@ function touchesStroke(eraser,stroke) {
         || Math.min(distance(a,p,q),distance(b,p,q),distance(p,a,b),distance(q,a,b)) <= radius);
 }
 
+// Four-connected bucket fill. Mark pixels when queued so each pixel is visited once.
+function fillRegion(stroke) {
+    const {width:w,height:h}=canvas;
+    const x=Math.floor(stroke.positionStart.x), y=Math.floor(stroke.positionStart.y);
+    if (x<0 || x>=w || y<0 || y>=h) return;
+    const image=ctx.getImageData(0,0,w,h);
+    const pixels=new Uint32Array(image.data.buffer);
+    const rgb=parseInt(stroke.color.slice(1),16);
+    const replacement=new Uint32Array(Uint8Array.of(rgb>>16,(rgb>>8)&255,rgb&255,255).buffer)[0];
+    const start=y*w+x, target=pixels[start];
+    if (target===replacement) return;
+    const queue=new Int32Array(w*h);
+    let read=0,write=0;
+    function add(i) {
+        if (pixels[i]===target) {pixels[i]=replacement;queue[write++]=i;}
+    }
+    add(start);
+    while (read<write) {
+        const i=queue[read++],col=i%w;
+        if (col>0) add(i-1);
+        if (col<w-1) add(i+1);
+        if (i>=w) add(i-w);
+        if (i<w*(h-1)) add(i+w);
+    }
+    ctx.putImageData(image,0,0);
+}
+
 function draw(stroke) {
     const legacy = !stroke.gesture;
     ctx.strokeStyle = ctx.fillStyle = stroke.color;
     ctx.lineWidth = legacy ? (stroke.type === 'brush' ? 28 : 10) : stroke.width;
+    if (stroke.type==='fill') {fillRegion(stroke);return;}
+    if (stroke.type==='text') {
+        ctx.font=Math.max(14,stroke.width*4)+'px sans-serif';
+        ctx.textBaseline='top';
+        ctx.fillText(stroke.text,stroke.positionStart.x,stroke.positionStart.y);
+        return;
+    }
+    if (stroke.type==='brush' && !legacy) ctx.lineWidth*=2;
     ctx.lineCap = 'round';
     const factor = legacy ? 2 : 1;
     for (const [a,b] of segments(stroke)) {
@@ -221,29 +260,82 @@ function draw(stroke) {
     }
 }
 
-function repaint() {
-    const strokes=[...picture,...pending];
-    if (gesture?.preview) strokes.push(gesture.preview);
+function visibleStrokes(strokes) {
     const visible=[];
     for (const stroke of strokes) {
         if (stroke.type !== 'eraser') { visible.push(stroke); continue; }
         const erased = new Set(visible.filter(s => s.account === stroke.account && touchesStroke(stroke,s)).map(s=>s.gesture));
         for (let i=visible.length-1;i>=0;i--) if (visible[i].account===stroke.account && erased.has(visible[i].gesture)) visible.splice(i,1);
     }
+    return visible;
+}
+
+function repaint() {
+    const strokes=picture.concat(pending);
+    if (gesture?.preview) strokes.push(gesture.preview);
     ctx.clearRect(0,0,canvas.width,canvas.height);
-    visible.forEach(draw);
+    visibleStrokes(strokes).forEach(draw);
+}
+
+function stopAnimation() {
+    if (animation===undefined) return;
+    cancelAnimationFrame(animation);
+    animation=undefined;
+    repaint();
+}
+
+function animatePicture() {
+    stopAnimation();
+    const strokes=visibleStrokes(picture);
+    if (!strokes.length) return;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    const start=performance.now();
+    let index=0;
+    function advance(now) {
+        const end=Math.min(strokes.length,Math.ceil(strokes.length*(now-start)/1800));
+        while (index<end) draw(strokes[index++]);
+        if (index<strokes.length) animation=requestAnimationFrame(advance);
+        else {animation=undefined;repaint();}
+    }
+    animation=requestAnimationFrame(advance);
+}
+
+function acceptPart(data) {
+    if (!transfer || transfer.version!==data.version) return;
+    for (const raw of data.frames) transfer.frames.push(JSON.parse(raw).data);
+    if (!data.done) {
+        if (live) socket.send('next:'+data.version);
+        else send('paint/next',data.version);
+        return;
+    }
+    let frames=transfer.frames;
+    for (const event of transfer.events) {
+        if (event.path==='paint') frames.push(event.data);
+        else if (event.path==='paint/clear') frames=[];
+        else frames=frames.filter(s=>s.account!==event.data.account || s.gesture!==event.data.gesture);
+    }
+    transfer=null;
+    picture=frames;
+    if (!live && state) updateRoom(state);
+    repaint();
+    connected();
 }
 
 function receive({path,data}) {
+    if (path.startsWith('paint/')) stopAnimation();
+    if (transfer && ['paint','paint/undo','paint/clear'].includes(path)) {
+        transfer.events.push({path,data});
+        return;
+    }
     switch (path) {
-    case 'live/title': connected();element('room-name').textContent=data.title; break;
+    case 'live/title': replacingPicture=false;element('room-name').textContent=data.title; break;
     case 'live/count': watchers=data.watchers; presence(); break;
     case 'live/presence':
         online.clear();
         data.artists.forEach(p=>online.set(p.account,p.name));
         watchers=data.viewers;
         state={palettes:data.artists}; presence(); break;
-    case 'room/state': connected();replaying=false; updateRoom(data); break;
+    case 'room/state': if (!transfer) connected();replaying=false; updateRoom(data); break;
     case 'access/lost': location.replace('/'); break;
     case 'room/admin': manage.members(data.members); break;
     case 'room/snapshots': manage.entries(data); break;
@@ -266,7 +358,8 @@ function receive({path,data}) {
         pending.length=0;gesture=null;repaint();notify(data.text);break;
     case 'text': manage.error(data.text); if (!element('management').hidden) send('room/state'); notify(data.text); status.value=data.text; submit.disabled=false; break;
     case 'user/login': {
-        online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; saved=0; replaying=true; repaint();
+        replacingPicture=false;state=null;canDraw=false;
+        online.clear(); cursors.clear(); pending.length=0; gesture=null; saved=0; replaying=true;
         send('room/list'); send('room/state'); form.hidden=true; room.hidden= !element('management').hidden;
         if (sessionStorage.getItem('snapshot-created')===roomId) {sessionStorage.removeItem('snapshot-created');notify('Neuer Raum aus dem Zwischenstand angelegt.');}
         break;
@@ -274,7 +367,38 @@ function receive({path,data}) {
     case 'user/add': online.set(data.account,data.username); send('room/state'); break;
     case 'user/remove': online.delete(data.account); cursors.delete(data.account); presence(); placeCursors(); break;
     case 'cursor': if (data.account!==accountId) { cursors.set(data.account,{...data,at:Date.now()}); placeCursors(); } break;
+    case 'paint/sync':
+        transfer={version:data.version,frames:[],events:[]};canDraw=false;
+        pending.length=0;gesture=null;
+        break;
+    case 'paint/part': acceptPart(data);break;
+    case 'paint/animate': if (!transfer) animatePicture();break;
+    case 'paint/replay-start': replacingPicture=true;break;
+    case 'paint/replay-end': replacingPicture=false;repaint();break;
+    case 'paint/undo': {
+        const removed=picture.filter(s=>s.account===data.account && s.gesture===data.gesture);
+        if (!removed.length) break;
+        let keep=0;
+        for (const s of picture) if (s.account!==data.account || s.gesture!==data.gesture) picture[keep++]=s;
+        picture.length=keep;
+        // A fill or erasure may affect pixels far from its seed. Otherwise only
+        // repair the rectangle touched by the removed gesture.
+        if ([...removed,...picture,...pending].some(s=>['fill','eraser','text'].includes(s.type))) {
+            repaint();
+        } else {
+            let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+            for (const s of removed) {
+                const a=s.positionStart,b=s.positionEnd,pad=s.width+2;
+                left=Math.min(left,a.x-pad,b.x-pad);right=Math.max(right,a.x+pad,b.x+pad);
+                top=Math.min(top,a.y-pad,b.y-pad);bottom=Math.max(bottom,a.y+pad,b.y+pad);
+            }
+            ctx.save();ctx.beginPath();ctx.rect(Math.floor(left),Math.floor(top),Math.ceil(right)-Math.floor(left),Math.ceil(bottom)-Math.floor(top));ctx.clip();
+            repaint();ctx.restore();
+        }
+        break;
+    }
     case 'paint': {
+        if (replacingPicture) {picture.push(data);break;}
         const index=pending.findIndex(s=>s.account===data.account && s.gesture===data.gesture && s.positionEnd.x===data.positionEnd.x && s.positionEnd.y===data.positionEnd.y);
         const alreadyDrawn=index===0 && data.type!=='eraser' && !gesture?.preview;
         if (index>=0) pending.splice(index,1);
@@ -286,34 +410,42 @@ function receive({path,data}) {
         if (!replaying) saved=Date.now();
         break;
     }
-    case 'paint/clear': manage.refresh();picture.length=pending.length=0; gesture=null; repaint(); break;
+    case 'paint/clear': manage.refresh();picture.length=pending.length=0; gesture=null; if (!replacingPicture) repaint(); break;
     }
 }
 
-let retryTimer, retryDelay=1000, interrupted=false, connecting=false;
-function reconnect() {
-    canDraw=false;gesture=null;pinch=null;touches.clear();pending.length=0;repaint();
+let interrupted=false, connecting=false;
+const retryButton=element('retry-connection');
+function disconnected() {
+    stopAnimation();
+    transfer=null;
+    canDraw=false;gesture=null;pinch=null;touches.clear();pending.length=0;
     manage.disconnect();elToolbar(true);
     interrupted=true;
-    element('network-status').value='Keine Verbindung. Du siehst den letzten Stand – Zeichnen geht wieder, sobald du online bist.';
-    clearTimeout(retryTimer);retryTimer=setTimeout(enterRoom,retryDelay);retryDelay=Math.min(30000,retryDelay*2);
+    element('network-status').value='Verbindung unterbrochen. Der letzte Bildstand bleibt sichtbar.';
+    retryButton.hidden=false;
+    retryButton.disabled=false;
 }
 function elToolbar(disabled) {element('toolbar').inert=disabled; element('menu').disabled=disabled; element('invite-open').disabled=disabled;}
 function connected() {
+    retryButton.hidden=true;
     if (!interrupted) return;
-    interrupted=false;retryDelay=1000;clearTimeout(retryTimer);elToolbar(false);
-    element('network-status').value='Wieder verbunden.';
-    setTimeout(()=>{if (!interrupted) element('network-status').value='';},2000);
+    interrupted=false;elToolbar(false);
+    element('network-status').value='';
 }
-window.addEventListener('offline',()=>{
-    if (socket && socket.readyState<WebSocket.CLOSING) {
-        socket.close();reconnect();
-    }
-});
-window.addEventListener('online',()=>{if (interrupted) {clearTimeout(retryTimer);enterRoom();}});
+retryButton.onclick=()=>enterRoom();
+window.addEventListener('offline',()=>{if (socket) socket.close();});
+window.addEventListener('online',()=>{if (interrupted) enterRoom();});
+function bindSocket(open) {
+    const current=new WebSocket(endpoint);
+    socket=current;
+    current.onopen=()=>{if (current===socket) open();};
+    current.onmessage=event=>{if (current===socket) receive(JSON.parse(event.data));};
+    current.onclose=()=>{if (current===socket) disconnected();};
+}
 async function enterRoom() {
     if (connecting || (interrupted && socket && socket.readyState<WebSocket.CLOSING)) return;
-    connecting=true;
+    connecting=true;retryButton.disabled=true;
     submit.disabled = true;
     try {
         if (location.hash==='#confirm-facebook') {
@@ -328,10 +460,7 @@ async function enterRoom() {
             element('visibility').textContent='● Live';
             element('fullscreen').onclick=()=>document.fullscreenElement ? document.exitFullscreen() : room.requestFullscreen();
             endpoint.pathname=location.pathname+'/socket';
-            socket=new WebSocket(endpoint);
-            socket.onopen=()=>{element('live-note').textContent='Du schaust live zu. Neue Striche erscheinen hier sofort.';picture.length=0;repaint();socket.send('watch');};
-            socket.onmessage=event=>receive(JSON.parse(event.data));
-            socket.onclose=reconnect;
+            bindSocket(()=>{element('live-note').textContent='Du schaust live zu.';socket.send('watch-delta');});
             return;
         }
         const mail=location.hash.match(/^#(verify|reset)=([a-f0-9]{64})$/);
@@ -342,7 +471,7 @@ async function enterRoom() {
         if (query.has('public')) {await overview(account);return;}
         if (!account) {
             localStorage.removeItem('paint-room-overview');room.hidden=true;form.hidden=false;
-            interrupted=false;clearTimeout(retryTimer);element('network-status').value='';
+            interrupted=false;retryButton.hidden=true;element('network-status').value='';
             if (query.has('room')) sessionStorage.setItem('return-room','/?room='+roomId);
             const providers = await fetch('/auth/providers', {cache: 'no-store'});
             if (!providers.ok) throw new Error();
@@ -384,12 +513,9 @@ async function enterRoom() {
         accountId = account.id;
         submit.textContent = 'Erneut beitreten als ' + account.name;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
-        socket = new WebSocket(endpoint);
-        socket.onopen = () => socket.send(JSON.stringify({path: 'user/login'}));
-        socket.onmessage = event => receive(JSON.parse(event.data));
-        socket.onclose=reconnect;
+        bindSocket(()=>socket.send(JSON.stringify({path:'user/login',data:{delta:true}})));
     } catch {
-        if (interrupted) {reconnect();return;}
+        if (interrupted) {disconnected();return;}
         status.value = 'Verbindung fehlgeschlagen. Versuch es erneut.';
         submit.textContent = 'Erneut versuchen';
         submit.disabled = false;
@@ -472,10 +598,10 @@ element('exclusive').onchange=()=>{
     element('size').value=Math.min(Number(element('size').value),Number(element('size').max));
 };
 element('settings').addEventListener('change',event=>{
-    if (!['pencil','brush','line','shape','eraser','change','exclusive','size','color-mode'].includes(event.target.id)) return;
+    if (!['pencil','brush','line','shape','eraser','fill','text','change','exclusive','size','color-mode'].includes(event.target.id)) return;
     element('size-label').hidden=element('color-mode').value==='free';
     const rules={size:element('size-label').hidden?0:Number(element('size').value)};
-    for (const key of ['pencil','brush','line','shape','eraser','change','exclusive']) rules[key]=element(key).checked;
+    for (const key of ['pencil','brush','line','shape','eraser','fill','text','change','exclusive']) rules[key]=element(key).checked;
     send('room/settings',rules);
 });
 for (const [tool,id] of Object.entries(tools)) {
@@ -494,7 +620,7 @@ for (const size of [2,4,8,14,24]) {
 for (const action of ['undo','redo']) element(action).onclick=()=>send('paint/'+action);
 element('extras').addEventListener('beforetoggle',event=>{
     if (event.newState!=='open') return;
-    element('extras').replaceChildren(...['tool-line','tool-shape','redo'].filter(id=>!element(id).hidden).map(id=>{
+    element('extras').replaceChildren(...['tool-brush','tool-line','tool-shape','tool-fill','tool-text','redo'].filter(id=>!element(id).hidden).map(id=>{
         const button=document.createElement('button');
         button.textContent=element(id).title;
         button.onclick=()=>{element('extras').hidePopover();element(id).click();};
@@ -518,7 +644,9 @@ element('minus').onclick=()=>setView(zoom/1.2,pan.x,pan.y);
 element('plus').onclick=()=>setView(zoom*1.2,pan.x,pan.y);
 window.addEventListener('resize',()=>setView(zoom,pan.x,pan.y));
 
+let cursorExpiry;
 function placeCursors() {
+    clearTimeout(cursorExpiry);
     if (!state) return;
     const table=element('table').getBoundingClientRect();
     const rect=canvas.getBoundingClientRect();
@@ -546,22 +674,31 @@ function placeCursors() {
         marker.style.top=Math.max(0,Math.min(table.height-marker.offsetHeight,y))+'px';
         marker.onclick=()=>setView(zoom,pan.x+table.width/2-x,pan.y+table.height/2-y);
     }
+    if (cursors.size) {
+        const oldest=Math.min(...Array.from(cursors.values(),c=>c.at));
+        cursorExpiry=setTimeout(placeCursors,Math.max(1,oldest+5001-Date.now()));
+    }
     for (const marker of [...overlay.children]) if (!cursors.has(Number(marker.id.slice(7)))) marker.remove();
 }
-setInterval(()=>{if (!room.hidden) {placeCursors();presence();}},1000);
-function publish(end) {
-    const stroke={type:gesture.tool,color:gesture.color,width:gesture.width,gesture:gesture.id,account:accountId,
-        positionStart:gesture.start,positionEnd:end};
+element('manual-redraw').onclick=()=>{
+    element('actions').hidePopover();
+    send('paint/redraw');
+};
+function publish(end, action=gesture, text) {
+    const stroke={type:action.tool,color:action.color,width:action.width,gesture:action.id,account:accountId,
+        positionStart:action.start,positionEnd:end};
+    if (text!==undefined) stroke.text=text;
     pending.push(stroke);
     send('paint',stroke);
-    if (stroke.type==='eraser' || gesture.preview) repaint(); else draw(stroke);
-    gesture.start=end;
+    if (stroke.type==='eraser' || action.preview) repaint(); else draw(stroke);
+    action.start=end;
 }
 function fingers() {
     const [a,b]=[...touches.values()];
     return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
 }
 canvas.onpointerdown=event=>{
+    stopAnimation();
     if (event.button!==0) return;
     canvas.setPointerCapture(event.pointerId);
     touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
@@ -589,6 +726,7 @@ canvas.onpointermove=event=>{
     const end=point(event);
     if (performance.now()-lastCursor>=34) {send('cursor',end);lastCursor=performance.now();}
     if (gesture?.pointer!==event.pointerId) return;
+    if (gesture.tool==='text' || gesture.tool==='fill') return;
     gesture.moved=true;
     if (gesture.tool==='line' || gesture.tool==='shape') {
         gesture.preview={type:gesture.tool,gesture:gesture.id,color:gesture.color,width:gesture.width,
@@ -596,11 +734,24 @@ canvas.onpointermove=event=>{
         repaint();
     } else publish(end);
 };
+const textDialog=element('text-dialog');
+let textAction;
+textDialog.addEventListener('close',()=>{
+    const text=element('canvas-text').value.trim();
+    if (textDialog.returnValue==='insert' && text && textAction && canDraw && state?.rules.text!==false) publish(textAction.start,textAction,text);
+    textAction=null;
+});
 function finish(event,cancelled) {
     if (gesture?.pointer===event.pointerId) {
         if (!cancelled) {
             const end=point(event);
-            if (!gesture.moved || gesture.preview || end.x!==gesture.start.x || end.y!==gesture.start.y) publish(end);
+            if (gesture.tool==='text') {
+                textAction=gesture;textAction.start=end;
+                element('canvas-text').value='';textDialog.returnValue='';
+                textDialog.showModal();element('canvas-text').focus();
+            } else if (gesture.tool==='fill') {
+                gesture.start=end;publish(end);
+            } else if (!gesture.moved || gesture.preview || end.x!==gesture.start.x || end.y!==gesture.start.y) publish(end);
         }
         const hadPreview=Boolean(gesture.preview);
         gesture=null;

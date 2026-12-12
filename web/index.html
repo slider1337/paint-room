@@ -102,6 +102,9 @@
             <button id="tool-shape" class="icon-button" aria-label="Formen" title="Formen" data-tool="tool-shape" aria-pressed="false">
                 <img src="/design/icons/formen.svg" alt="">
             </button>
+            <button id="tool-brush" class="icon-button" aria-label="Pinsel" title="Pinsel" data-tool="tool-brush" aria-pressed="false"><img src="/design/icons/pinsel.svg" alt=""></button>
+            <button id="tool-fill" class="icon-button" aria-label="Füllen" title="Füllen" data-tool="tool-fill" aria-pressed="false"><img src="/design/icons/fuellen.svg" alt=""></button>
+            <button id="tool-text" class="icon-button" aria-label="Text" title="Text" data-tool="tool-text" aria-pressed="false"><img src="/design/icons/text.svg" alt=""></button>
             <button id="undo" class="icon-button" aria-label="Rückgängig" title="Rückgängig" >
                 <img src="/design/icons/rueckgaengig.svg" alt="">
             </button>
@@ -175,6 +178,7 @@
                 Raumverwaltung
             </button>
             <a id="menu-live" target="_blank" rel="noopener" hidden>Live-Ansicht öffnen ↗</a>
+            <button id="manual-redraw" hidden>Zeichnung erneut abspielen</button>
             <button id="snapshots-open">Zwischenstände</button>
             <button popovertarget="directory">
                 Zur Raumübersicht
@@ -203,6 +207,11 @@
                 <button popovertarget="invitation" popovertargetaction="hide">Fertig</button></div>
             </fieldset>
         </section>
+        <dialog id="text-dialog" aria-labelledby="text-label"><form method="dialog">
+            <label id="text-label" for="canvas-text">Text auf die Leinwand setzen</label>
+            <input id="canvas-text" maxlength="120" autocomplete="off">
+            <button value="insert">Einfügen</button><button value="cancel">Abbrechen</button>
+        </form></dialog>
         <output id="feedback" class="toast" role="status"></output>
     </main>
     <section id="management" hidden>
@@ -232,6 +241,8 @@
                     <input type="checkbox" role="switch" id="shape">
                     Formen
                 </label>
+                <label class="switch-row"><input type="checkbox" role="switch" id="fill">Füllen</label>
+                <label class="switch-row"><input type="checkbox" role="switch" id="text">Text</label>
                 <label class="switch-row">
                     <input type="checkbox" role="switch" id="eraser">
                     Radierer
@@ -280,6 +291,7 @@
             <div class="dialog-actions"><button value="cancel" autofocus>Abbrechen</button><button class="danger" value="clear">Leinwand leeren</button></div>
         </form>
     </dialog>
+    <button id="retry-connection" hidden>Erneut verbinden</button>
     <output id="network-status" role="status"></output>
     <aside id="app-update" role="status" hidden>Eine neue Version ist da. <button id="restart-app">Neu laden</button></aside>
     <dialog id="ios-install" aria-labelledby="ios-title"><form method="dialog"><h2 id="ios-title">Paint Room installieren</h2><ol><li>Tippe in Safari auf „Teilen“.</li><li>Wähle „Zum Home-Bildschirm“.</li><li>Tippe auf „Hinzufügen“.</li></ol><button>Fertig</button></form></dialog>
