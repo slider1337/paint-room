@@ -316,7 +316,7 @@ function acceptPart(data) {
     }
     transfer=null;
     picture=frames;
-    canDraw=!live && !!state && state.role!=='viewer';
+    if (!live && state) updateRoom(state);
     repaint();
     connected();
 }
@@ -358,7 +358,7 @@ function receive({path,data}) {
         pending.length=0;gesture=null;repaint();notify(data.text);break;
     case 'text': manage.error(data.text); if (!element('management').hidden) send('room/state'); notify(data.text); status.value=data.text; submit.disabled=false; break;
     case 'user/login': {
-        replacingPicture=false;
+        replacingPicture=false;state=null;canDraw=false;
         online.clear(); cursors.clear(); pending.length=0; gesture=null; saved=0; replaying=true;
         send('room/list'); send('room/state'); form.hidden=true; room.hidden= !element('management').hidden;
         if (sessionStorage.getItem('snapshot-created')===roomId) {sessionStorage.removeItem('snapshot-created');notify('Neuer Raum aus dem Zwischenstand angelegt.');}

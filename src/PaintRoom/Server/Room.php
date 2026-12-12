@@ -275,10 +275,15 @@ final class Room
         // Capture a consistent baseline. Large transfers spill to a temporary file.
         // No SQLite cursor or write lock survives the WebSocket callback.
         $file = new \SplTempFileObject();
+        $length=0;
         foreach ($this->storage->picture($this->roomId) as $frame) {
-            $file->fwrite($frame."\n");
+            $line=$frame."\n";
+            $written=$file->fwrite($line);
+            if ($written !== strlen($line)) {
+                throw new \RuntimeException('Bildübertragung konnte nicht vorbereitet werden.');
+            }
+            $length+=$written;
         }
-        $length=$file->ftell();
         $file->rewind();
         $version = ++$this->transferId;
         $this->transfers[$id] = [$version,$file,$length];
@@ -296,16 +301,19 @@ final class Room
         $file = $transfer[1];
         $frames = [];
         $bytes = 0;
-        while ($file->ftell() < $transfer[2] && $bytes < 49152) {
+        while ($bytes < $transfer[2] && $bytes < 49152) {
             $line = $file->fgets();
-            if ($line !== '') {
-                $frames[] = rtrim($line,"\n");
-                $bytes += strlen($line);
+            if ($line === '') {
+                throw new \RuntimeException('Bildübertragung ist unvollständig.');
             }
+            $frames[] = rtrim($line,"\n");
+            $bytes += strlen($line);
         }
-        $done = $file->ftell() >= $transfer[2];
+        $done = $bytes >= $transfer[2];
         if ($done) {
             unset($this->transfers[$id]);
+        } else {
+            $this->transfers[$id][2]=$transfer[2]-$bytes;
         }
         $send(self::message('paint/part',['version'=>$version,'frames'=>$frames,'done'=>$done]));
     }
