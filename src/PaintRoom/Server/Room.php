@@ -19,15 +19,18 @@ final class Room
     /** @var array<int,Closure(string):void> */
     private array $watchers = [];
 
+    /** @var array<int,bool> */
+    private array $deltaClients = [];
     private readonly Rooms $rooms;
 
     /** @param Closure(string):void $send */
-    public function watch(int $id, Closure $send): bool
+    public function watch(int $id, Closure $send,bool $delta = false): bool
     {
         $title = $this->rooms->liveTitle($this->roomId);
         if ($title === null || isset($this->watchers[$id])) {
             return false;
         }
+        $this->deltaClients[$id] = $delta;
         $this->watchers[$id] = $send;
         $send(self::message('live/title',['title'=>$title]));
         foreach ($this->storage->picture($this->roomId) as $frame) {
@@ -88,6 +91,7 @@ final class Room
         }
         try {
             if ($path === 'user/login') {
+                $this->deltaClients[$id] = is_array($data) && ($data['delta'] ?? false) === true;
                 $this->rooms->join($this->roomId,$actor,array_column($this->members,'account'));
                 $this->login($id, $actor['id'], $actor['name'], $actor['superadmin'], $send);
                 return;
@@ -193,8 +197,13 @@ final class Room
             return;
         }
         if (($path === 'paint/undo' || $path === 'paint/redo') && $role !== 'viewer') {
-            if ($this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo')) {
-                $this->replay();
+            $gesture = $this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo');
+            if ($gesture !== null) {
+                if ($path === 'paint/undo') {
+                    $this->undo($actor['id'],$gesture);
+                } else {
+                    $this->replay();
+                }
             }
             return;
         }
@@ -215,7 +224,14 @@ final class Room
                     || !in_array($width,[2,4,8,14,24],true)) {
                     return;
                 }
-                $extra = ['account'=>$actor['id'],'gesture'=>$gesture,'width'=>$width];
+                if ($stroke->tool === 'text') {
+                    $text = $data['text'] ?? null;
+                    if (!is_string($text) || trim($text) === '' || !preg_match('/^[^\p{Cc}]{1,120}$/uD',$text)) {
+                        return;
+                    }
+                    $extra['text'] = $text;
+                }
+                $extra += ['account'=>$actor['id'],'gesture'=>$gesture,'width'=>$width];
             } elseif (!in_array($stroke->tool,['brush','pencil'],true)) {
                 return;
             }
@@ -237,12 +253,39 @@ final class Room
         }
     }
 
+    private function undo(int $account,string $gesture): void
+    {
+        $message = self::message('paint/undo',['account'=>$account,'gesture'=>$gesture]);
+        $legacy = [];
+        $recipients = $this->watchers;
+        foreach ($this->members as $id=>$member) {
+            $recipients[$id] = $member['send'];
+        }
+        foreach ($recipients as $id=>$send) {
+            if ($this->deltaClients[$id] ?? false) {
+                $send($message);
+            } else {
+                $legacy[] = $send;
+                $send(self::message('paint/clear'));
+            }
+        }
+        if ($legacy !== []) {
+            foreach ($this->storage->picture($this->roomId) as $frame) {
+                foreach ($legacy as $send) {
+                    $send($frame);
+                }
+            }
+        }
+    }
+
     private function replay(): void
     {
+        $this->broadcast(null,self::message('paint/replay-start'));
         $this->broadcast(null,self::message('paint/clear'));
         foreach ($this->storage->picture($this->roomId) as $frame) {
             $this->broadcast(null,$frame);
         }
+        $this->broadcast(null,self::message('paint/replay-end'));
     }
 
     private function refreshAccess(): void
@@ -288,6 +331,7 @@ final class Room
 
     public function leave(int $id): void
     {
+        unset($this->deltaClients[$id]);
         if (isset($this->watchers[$id])) {
             unset($this->watchers[$id]);
             if ($this->watchers === []) {

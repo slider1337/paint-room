@@ -120,7 +120,7 @@ Layout (≥ 1024 px Breite):
 
 Verhalten beim Zeichnen:
 - Pointer Events (Maus, Stift, Touch) mit `setPointerCapture`, `touch-action: none` auf der Leinwand.
-- Stift: Freihandpfad. Linie: Start → aktueller Punkt. Formen: Rechteck (Kreis optional). Radierer: entfernt **nur eigene** Striche, die er berührt. Füllen und Text: Phase 2.
+- Stift: Freihandpfad. Linie: Start → aktueller Punkt. Formen: Rechteck (Kreis optional). Radierer: entfernt **nur eigene** Striche, die er berührt. Füllen färbt die zusammenhängende Fläche am gewählten Punkt. Text setzt eine einzeilige Beschriftung an die gewählte Position.
 - Rückgängig/Wiederholen gelten nur für eigene Aktionen.
 - Der eigene Strich erscheint sofort lokal und wird gleichzeitig gestreamt (siehe 7.).
 

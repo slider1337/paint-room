@@ -127,6 +127,20 @@ final class RoomTest extends TestCase
         self::assertCount(4, $this->messages[3]);
     }
 
+    public function testUndoSendsOnlyGestureToDeltaClient(): void
+    {
+        $this->send(1,'{"path":"user/login","data":{"delta":true}}');
+        $this->login(2,'Bob');
+        $this->login(3,'Carol');
+        $stroke=$this->stroke(4);
+        $stroke['data'] += ['gesture'=>'mine','width'=>4];
+        $this->send(1,json_encode($stroke,JSON_THROW_ON_ERROR));
+        $this->messages=[];
+        $this->send(1,'{"path":"paint/undo"}');
+        self::assertSame([['path'=>'paint/undo','data'=>['account'=>1,'gesture'=>'mine']]],$this->messages[1]);
+        self::assertSame([['path'=>'paint/clear','data'=>null]],$this->messages[2]);
+    }
+
     public function testCursorAndHistoryAreRoomAndAccountScoped(): void
     {
         $this->login(1,'Alice');

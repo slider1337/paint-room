@@ -66,13 +66,14 @@ function notify(message) {
 }
 
 const mobile = matchMedia('(max-width:599px)');
-const tools = {pencil:'tool-pen', eraser:'tool-erase', line:'tool-line', shape:'tool-shape'};
+const tools = {pencil:'tool-pen', eraser:'tool-erase', line:'tool-line', shape:'tool-shape', brush:'tool-brush', fill:'tool-fill', text:'tool-text'};
 let activeTool = 'pencil';
 let width = 8;
 let currentColor;
 let state;
 let saved = 0;
 let replaying = true;
+let replacingPicture = false;
 const online = new Map();
 const cursors = new Map();
 const picture = [];
@@ -147,7 +148,7 @@ function updateRoom(data) {
     }
     element('toolbar').hidden = !canDraw;
     for (const id of ['clear','settings-open']) element(id).hidden = role !== 'admin';
-    for (const key of ['pencil','brush','change','exclusive','line','shape','eraser']) element(key).checked = rules[key] ?? true;
+    for (const key of ['pencil','brush','change','exclusive','line','shape','eraser','fill','text']) element(key).checked = rules[key] ?? true;
     element('color-mode').value=rules.size?'fixed':'free';
     element('size-label').hidden=!rules.size;
     element('size').value = rules.size || 3;
@@ -202,10 +203,45 @@ function touchesStroke(eraser,stroke) {
         || Math.min(distance(a,p,q),distance(b,p,q),distance(p,a,b),distance(q,a,b)) <= radius);
 }
 
+// Four-connected bucket fill. Mark pixels when queued so each pixel is visited once.
+function fillRegion(stroke) {
+    const {width:w,height:h}=canvas;
+    const x=Math.floor(stroke.positionStart.x), y=Math.floor(stroke.positionStart.y);
+    if (x<0 || x>=w || y<0 || y>=h) return;
+    const image=ctx.getImageData(0,0,w,h);
+    const pixels=new Uint32Array(image.data.buffer);
+    const rgb=parseInt(stroke.color.slice(1),16);
+    const replacement=new Uint32Array(Uint8Array.of(rgb>>16,(rgb>>8)&255,rgb&255,255).buffer)[0];
+    const start=y*w+x, target=pixels[start];
+    if (target===replacement) return;
+    const queue=new Int32Array(w*h);
+    let read=0,write=0;
+    function add(i) {
+        if (pixels[i]===target) {pixels[i]=replacement;queue[write++]=i;}
+    }
+    add(start);
+    while (read<write) {
+        const i=queue[read++],col=i%w;
+        if (col>0) add(i-1);
+        if (col<w-1) add(i+1);
+        if (i>=w) add(i-w);
+        if (i<w*(h-1)) add(i+w);
+    }
+    ctx.putImageData(image,0,0);
+}
+
 function draw(stroke) {
     const legacy = !stroke.gesture;
     ctx.strokeStyle = ctx.fillStyle = stroke.color;
     ctx.lineWidth = legacy ? (stroke.type === 'brush' ? 28 : 10) : stroke.width;
+    if (stroke.type==='fill') {fillRegion(stroke);return;}
+    if (stroke.type==='text') {
+        ctx.font=Math.max(14,stroke.width*4)+'px sans-serif';
+        ctx.textBaseline='top';
+        ctx.fillText(stroke.text,stroke.positionStart.x,stroke.positionStart.y);
+        return;
+    }
+    if (stroke.type==='brush' && !legacy) ctx.lineWidth*=2;
     ctx.lineCap = 'round';
     const factor = legacy ? 2 : 1;
     for (const [a,b] of segments(stroke)) {
@@ -236,7 +272,7 @@ function repaint() {
 
 function receive({path,data}) {
     switch (path) {
-    case 'live/title': connected();element('room-name').textContent=data.title; break;
+    case 'live/title': replacingPicture=false;connected();element('room-name').textContent=data.title; break;
     case 'live/count': watchers=data.watchers; presence(); break;
     case 'live/presence':
         online.clear();
@@ -266,6 +302,7 @@ function receive({path,data}) {
         pending.length=0;gesture=null;repaint();notify(data.text);break;
     case 'text': manage.error(data.text); if (!element('management').hidden) send('room/state'); notify(data.text); status.value=data.text; submit.disabled=false; break;
     case 'user/login': {
+        replacingPicture=false;
         online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; saved=0; replaying=true; repaint();
         send('room/list'); send('room/state'); form.hidden=true; room.hidden= !element('management').hidden;
         if (sessionStorage.getItem('snapshot-created')===roomId) {sessionStorage.removeItem('snapshot-created');notify('Neuer Raum aus dem Zwischenstand angelegt.');}
@@ -274,7 +311,32 @@ function receive({path,data}) {
     case 'user/add': online.set(data.account,data.username); send('room/state'); break;
     case 'user/remove': online.delete(data.account); cursors.delete(data.account); presence(); placeCursors(); break;
     case 'cursor': if (data.account!==accountId) { cursors.set(data.account,{...data,at:Date.now()}); placeCursors(); } break;
+    case 'paint/replay-start': replacingPicture=true;break;
+    case 'paint/replay-end': replacingPicture=false;repaint();break;
+    case 'paint/undo': {
+        const removed=picture.filter(s=>s.account===data.account && s.gesture===data.gesture);
+        if (!removed.length) break;
+        let keep=0;
+        for (const s of picture) if (s.account!==data.account || s.gesture!==data.gesture) picture[keep++]=s;
+        picture.length=keep;
+        // A fill or erasure may affect pixels far from its seed. Otherwise only
+        // repair the rectangle touched by the removed gesture.
+        if ([...removed,...picture,...pending].some(s=>['fill','eraser','text'].includes(s.type))) {
+            repaint();
+        } else {
+            let left=Infinity,top=Infinity,right=-Infinity,bottom=-Infinity;
+            for (const s of removed) {
+                const a=s.positionStart,b=s.positionEnd,pad=s.width+2;
+                left=Math.min(left,a.x-pad,b.x-pad);right=Math.max(right,a.x+pad,b.x+pad);
+                top=Math.min(top,a.y-pad,b.y-pad);bottom=Math.max(bottom,a.y+pad,b.y+pad);
+            }
+            ctx.save();ctx.beginPath();ctx.rect(Math.floor(left),Math.floor(top),Math.ceil(right)-Math.floor(left),Math.ceil(bottom)-Math.floor(top));ctx.clip();
+            repaint();ctx.restore();
+        }
+        break;
+    }
     case 'paint': {
+        if (replacingPicture) {picture.push(data);break;}
         const index=pending.findIndex(s=>s.account===data.account && s.gesture===data.gesture && s.positionEnd.x===data.positionEnd.x && s.positionEnd.y===data.positionEnd.y);
         const alreadyDrawn=index===0 && data.type!=='eraser' && !gesture?.preview;
         if (index>=0) pending.splice(index,1);
@@ -286,7 +348,7 @@ function receive({path,data}) {
         if (!replaying) saved=Date.now();
         break;
     }
-    case 'paint/clear': manage.refresh();picture.length=pending.length=0; gesture=null; repaint(); break;
+    case 'paint/clear': manage.refresh();picture.length=pending.length=0; gesture=null; if (!replacingPicture) repaint(); break;
     }
 }
 
@@ -329,7 +391,7 @@ async function enterRoom() {
             element('fullscreen').onclick=()=>document.fullscreenElement ? document.exitFullscreen() : room.requestFullscreen();
             endpoint.pathname=location.pathname+'/socket';
             socket=new WebSocket(endpoint);
-            socket.onopen=()=>{element('live-note').textContent='Du schaust live zu. Neue Striche erscheinen hier sofort.';picture.length=0;repaint();socket.send('watch');};
+            socket.onopen=()=>{element('live-note').textContent='Du schaust live zu. Neue Striche erscheinen hier sofort.';picture.length=0;repaint();socket.send('watch-delta');};
             socket.onmessage=event=>receive(JSON.parse(event.data));
             socket.onclose=reconnect;
             return;
@@ -385,7 +447,7 @@ async function enterRoom() {
         submit.textContent = 'Erneut beitreten als ' + account.name;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
         socket = new WebSocket(endpoint);
-        socket.onopen = () => socket.send(JSON.stringify({path: 'user/login'}));
+        socket.onopen = () => socket.send(JSON.stringify({path: 'user/login',data:{delta:true}}));
         socket.onmessage = event => receive(JSON.parse(event.data));
         socket.onclose=reconnect;
     } catch {
@@ -472,10 +534,10 @@ element('exclusive').onchange=()=>{
     element('size').value=Math.min(Number(element('size').value),Number(element('size').max));
 };
 element('settings').addEventListener('change',event=>{
-    if (!['pencil','brush','line','shape','eraser','change','exclusive','size','color-mode'].includes(event.target.id)) return;
+    if (!['pencil','brush','line','shape','eraser','fill','text','change','exclusive','size','color-mode'].includes(event.target.id)) return;
     element('size-label').hidden=element('color-mode').value==='free';
     const rules={size:element('size-label').hidden?0:Number(element('size').value)};
-    for (const key of ['pencil','brush','line','shape','eraser','change','exclusive']) rules[key]=element(key).checked;
+    for (const key of ['pencil','brush','line','shape','eraser','fill','text','change','exclusive']) rules[key]=element(key).checked;
     send('room/settings',rules);
 });
 for (const [tool,id] of Object.entries(tools)) {
@@ -494,7 +556,7 @@ for (const size of [2,4,8,14,24]) {
 for (const action of ['undo','redo']) element(action).onclick=()=>send('paint/'+action);
 element('extras').addEventListener('beforetoggle',event=>{
     if (event.newState!=='open') return;
-    element('extras').replaceChildren(...['tool-line','tool-shape','redo'].filter(id=>!element(id).hidden).map(id=>{
+    element('extras').replaceChildren(...['tool-brush','tool-line','tool-shape','tool-fill','tool-text','redo'].filter(id=>!element(id).hidden).map(id=>{
         const button=document.createElement('button');
         button.textContent=element(id).title;
         button.onclick=()=>{element('extras').hidePopover();element(id).click();};
@@ -549,13 +611,14 @@ function placeCursors() {
     for (const marker of [...overlay.children]) if (!cursors.has(Number(marker.id.slice(7)))) marker.remove();
 }
 setInterval(()=>{if (!room.hidden) {placeCursors();presence();}},1000);
-function publish(end) {
-    const stroke={type:gesture.tool,color:gesture.color,width:gesture.width,gesture:gesture.id,account:accountId,
-        positionStart:gesture.start,positionEnd:end};
+function publish(end, action=gesture, text) {
+    const stroke={type:action.tool,color:action.color,width:action.width,gesture:action.id,account:accountId,
+        positionStart:action.start,positionEnd:end};
+    if (text!==undefined) stroke.text=text;
     pending.push(stroke);
     send('paint',stroke);
-    if (stroke.type==='eraser' || gesture.preview) repaint(); else draw(stroke);
-    gesture.start=end;
+    if (stroke.type==='eraser' || action.preview) repaint(); else draw(stroke);
+    action.start=end;
 }
 function fingers() {
     const [a,b]=[...touches.values()];
@@ -589,6 +652,7 @@ canvas.onpointermove=event=>{
     const end=point(event);
     if (performance.now()-lastCursor>=34) {send('cursor',end);lastCursor=performance.now();}
     if (gesture?.pointer!==event.pointerId) return;
+    if (gesture.tool==='text' || gesture.tool==='fill') return;
     gesture.moved=true;
     if (gesture.tool==='line' || gesture.tool==='shape') {
         gesture.preview={type:gesture.tool,gesture:gesture.id,color:gesture.color,width:gesture.width,
@@ -596,11 +660,24 @@ canvas.onpointermove=event=>{
         repaint();
     } else publish(end);
 };
+const textDialog=element('text-dialog');
+let textAction;
+textDialog.addEventListener('close',()=>{
+    const text=element('canvas-text').value.trim();
+    if (textDialog.returnValue==='insert' && text && textAction && canDraw && state?.rules.text!==false) publish(textAction.start,textAction,text);
+    textAction=null;
+});
 function finish(event,cancelled) {
     if (gesture?.pointer===event.pointerId) {
         if (!cancelled) {
             const end=point(event);
-            if (!gesture.moved || gesture.preview || end.x!==gesture.start.x || end.y!==gesture.start.y) publish(end);
+            if (gesture.tool==='text') {
+                textAction=gesture;textAction.start=end;
+                element('canvas-text').value='';textDialog.returnValue='';
+                textDialog.showModal();element('canvas-text').focus();
+            } else if (gesture.tool==='fill') {
+                gesture.start=end;publish(end);
+            } else if (!gesture.moved || gesture.preview || end.x!==gesture.start.x || end.y!==gesture.start.y) publish(end);
         }
         const hadPreview=Boolean(gesture.preview);
         gesture=null;

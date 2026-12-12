@@ -1,7 +1,9 @@
 FROM php:8.5-cli-alpine AS worker
-RUN apk add --no-cache libpng libwebp freetype libjpeg-turbo \
+RUN apk add --no-cache font-dejavu libpng libwebp freetype libjpeg-turbo \
     && apk add --no-cache --virtual .gd-build libpng-dev libwebp-dev freetype-dev libjpeg-turbo-dev \
-    && docker-php-ext-configure gd --with-webp \
+    && mkdir -p /usr/share/fonts/truetype/dejavu \
+    && { test -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf || ln -s "$(find /usr/share/fonts -name DejaVuSans.ttf | head -1)" /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf; } \
+    && docker-php-ext-configure gd --with-webp --with-freetype \
     && docker-php-ext-install pcntl gd \
     && apk del .gd-build
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer

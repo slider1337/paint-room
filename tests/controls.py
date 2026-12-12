@@ -26,6 +26,11 @@ def room_connection(socket, messages):
                 "palettes": [{"account": 1, "name": "Mia", "color": "#2e9e4f",
                               "palette": json.dumps(["#2e9e4f", "#f2c230"])}],
             })
+        elif event["path"] == "paint":
+            send("paint", event["data"])
+        elif event["path"] == "paint/undo":
+            last = next(m["data"] for m in reversed(messages) if m["path"] == "paint")
+            send("paint/undo", {"account": 1, "gesture": last["gesture"]})
         elif event["path"] in ("room/snapshots","room/snapshot-save"):
             send("room/snapshots", {"entries":[{"id":7,"name":"Erste Skizze","kind":"manual","created":1000,"author":"Mia"}],
                                     "selected":7,"action":event["path"]})
@@ -94,6 +99,26 @@ def check_controls(browser, url, width):
     page.wait_for_function("document.querySelector('#tool-line').getAttribute('aria-pressed') === 'true'")
     assert any(m["path"] == "paint" and m["data"]["type"] == "line"
                and m["data"]["width"] == 14 for m in messages)
+    def choose(tool, label):
+        if width == 390:
+            page.locator("#more-tools").click()
+            page.locator("#extras").get_by_role("button", name=label, exact=True).click()
+        else:
+            page.locator("#tool-" + tool).click()
+        page.keyboard.press("Escape")
+
+    choose("fill", "Füllen")
+    page.mouse.click(x - 25, y + 30)
+    pixel = "document.querySelector('canvas').getContext('2d').getImageData(5,5,1,1).data[3]"
+    page.wait_for_function(pixel + " === 255")
+    page.locator("#undo").click()
+    page.wait_for_function(pixel + " === 0")
+    choose("text", "Text")
+    page.mouse.click(x, y)
+    page.locator("#canvas-text").fill("Grüße")
+    page.get_by_role("button", name="Einfügen").click()
+    page.wait_for_timeout(100)
+    assert any(m["path"] == "paint" and m["data"].get("text") == "Grüße" for m in messages)
     page.locator("#menu").click()
     page.locator("#snapshots-open").click()
     page.locator("#snapshot-save").click()
@@ -140,7 +165,7 @@ def check_live(browser, url, web):
     def connection(socket):
         def receive(message):
             messages.append(message)
-            if message != "watch":
+            if message != "watch-delta":
                 return
             for path, data in [
                 ("live/title", {"title":"Freies Atelier"}),
@@ -158,7 +183,7 @@ def check_live(browser, url, web):
     expect(page.locator("#toolbar")).to_be_hidden()
     expect(page.locator("#fullscreen")).to_be_visible()
     page.wait_for_function("document.querySelector('canvas').getContext('2d').getImageData(20,20,1,1).data[3] > 0")
-    assert messages == ["watch"]
+    assert messages == ["watch-delta"]
     assert not errors, errors
     page.close()
 

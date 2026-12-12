@@ -77,12 +77,12 @@ $worker->onWorkerStart = static function (Worker $worker): void {
         [$token,$roomId] = $sessions[$client->id];
         $room = $rooms[$roomId];
         if ($token === null) {
-            if ($frame === 'watch') {
+            if ($frame === 'watch' || $frame === 'watch-delta') {
                 if (!$room->watch($client->id,static function (string $message) use ($client): void {
                     if ($client->send($message) === false) {
                         $client->close();
                     }
-                })) {
+                },$frame === 'watch-delta')) {
                     $client->close();
                 }
             }

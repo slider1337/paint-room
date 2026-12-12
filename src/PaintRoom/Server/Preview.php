@@ -24,7 +24,7 @@ final readonly class Preview
     {
         $lines = [];
         foreach ($frames as $frame) {
-            /** @var array{data:array{positionStart:array{x:float,y:float},positionEnd:array{x:float,y:float},type:string,color:string,width?:int,account?:int,gesture?:string}} $event */
+            /** @var array{data:array{positionStart:array{x:float,y:float},positionEnd:array{x:float,y:float},type:string,color:string,width?:int,account?:int,gesture?:string,text?:string}} $event */
             $event = json_decode($frame,true,flags: JSON_THROW_ON_ERROR);
             $s = $event['data'];
             $factor = isset($s['gesture']) ? 1 : 2;
@@ -48,15 +48,20 @@ final readonly class Preview
                 }
                 continue;
             }
+            if ($s['type']==='brush' && isset($s['gesture'])) {
+                $width *= 2;
+            }
             $segments = $s['type']==='shape' ? [[$x,$y,$u,$y],[$u,$y,$u,$v],[$u,$v,$x,$v],[$x,$v,$x,$y]] : [[$x,$y,$u,$v]];
             foreach ($segments as $segment) {
-                $lines[$key][] = [...$segment,$width,$s['color']];
+                $lines[$key][] = [...$segment,$width,$s['color'],$s['type'],$s['text'] ?? ''];
             }
         }
+        $fixedViewport = false;
         $minX = $minY = INF;
         $maxX = $maxY = -INF;
         foreach ($lines as $segments) {
-            foreach ($segments as [$x,$y,$u,$v]) {
+            foreach ($segments as [$x,$y,$u,$v,,,$type]) {
+                $fixedViewport = $fixedViewport || $type === 'fill' || $type === 'text';
                 $minX = min($minX,$x,$u);
                 $minY = min($minY,$y,$v);
                 $maxX = max($maxX,$x,$u);
@@ -72,14 +77,31 @@ final readonly class Preview
             $scale = min(640/($maxX-$minX+64),400/($maxY-$minY+64));
             $centerX = ($minX+$maxX)/2;
             $centerY = ($minY+$maxY)/2;
+            if ($fixedViewport) {
+                $scale=0.4;
+                $centerX=800;
+                $centerY=500;
+            }
             foreach ($lines as $segments) {
-                foreach ($segments as [$x,$y,$u,$v,$w,$hex]) {
+                foreach ($segments as [$x,$y,$u,$v,$w,$hex,$type,$text]) {
                     $a = (int)round(320+($x-$centerX)*$scale);
                     $b = (int)round(200+($y-$centerY)*$scale);
                     $c = (int)round(320+($u-$centerX)*$scale);
                     $d = (int)round(200+($v-$centerY)*$scale);
                     $width = max(1,(int)round($w*$scale));
                     $color = (int)hexdec(ltrim($hex,'#'));
+                    if ($type === 'fill') {
+                        if ($a>=0 && $a<640 && $b>=0 && $b<400) {
+                            imagefill($canvas,$a,$b,$color);
+                        }
+                        continue;
+                    }
+                    if ($type === 'text') {
+                        $pixels = max(14,$w*4)*$scale;
+                        $font = '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf';
+                        imagettftext($canvas,$pixels*0.75,0,$a,$b+(int)round($pixels),$color,$font,$text);
+                        continue;
+                    }
                     imagesetthickness($canvas,$width);
                     imageline($canvas,$a,$b,$c,$d,$color);
                     imagefilledellipse($canvas,$a,$b,$width,$width,$color);

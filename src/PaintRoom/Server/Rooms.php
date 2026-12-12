@@ -8,11 +8,11 @@ use DomainException;
 
 /**
  * @phpstan-type Actor array{id:int,name:string,superadmin:bool}
- * @phpstan-type Rules array{pencil:bool,brush:bool,change:bool,exclusive:bool,size:int,line:bool,shape:bool,eraser:bool}
+ * @phpstan-type Rules array{pencil:bool,brush:bool,change:bool,exclusive:bool,size:int,line:bool,shape:bool,eraser:bool,fill:bool,text:bool}
  */
 final readonly class Rooms
 {
-    private const DEFAULTS = ['pencil' => true, 'brush' => true, 'change' => true, 'exclusive' => true, 'size' => 3, 'line' => true, 'shape' => true, 'eraser' => true];
+    private const DEFAULTS = ['pencil' => true, 'brush' => true, 'change' => true, 'exclusive' => true, 'size' => 3, 'line' => true, 'shape' => true, 'eraser' => true, 'fill' => true, 'text' => true];
 
     public const COLORS = ['#2e9e4f','#3c8dde','#f2c230','#d7362b','#f06a3b','#e25c9a',
         '#c98a1b','#7a4e2d','#2a2622','#7a3fb8','#138a7e','#5b6b7a'];
@@ -214,7 +214,7 @@ final readonly class Rooms
             }
         }
         $size = $rules['size'] ?? null;
-        foreach (['line','shape','eraser'] as $key) {
+        foreach (['line','shape','eraser','fill','text'] as $key) {
             $rules[$key] ??= true;
             if (!is_bool($rules[$key])) {
                 throw new DomainException('Ungültige Werkzeugfreigabe.');
