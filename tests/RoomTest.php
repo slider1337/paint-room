@@ -103,6 +103,17 @@ final class RoomTest extends TestCase
         self::assertSame([$this->stroke(1), $this->stroke(2)], array_slice($this->messages[3], 1, 2));
     }
 
+    public function testContinuousDrawingPersistsEverySegment(): void
+    {
+        $this->login(1,'Alice');
+        $this->messages = [];
+        for ($i=0; $i<300; ++$i) {
+            $this->send(1,json_encode($this->stroke($i),JSON_THROW_ON_ERROR));
+        }
+        self::assertCount(300,iterator_to_array($this->storage->picture('main')));
+        self::assertSame($this->stroke(299),$this->messages[1][299]);
+    }
+
     public function testClearAlsoResetsReplay(): void
     {
         $this->login(1, 'Alice');

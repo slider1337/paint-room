@@ -29,7 +29,7 @@ final readonly class Snapshots
 
     public function save(string $room,string $author): int
     {
-        $revision = $this->db->usage($room)['revision'];
+        $revision = $this->db->revision($room);
         $existing = $this->db->query("SELECT id FROM snapshots WHERE room=? AND revision=? AND kind='manual' ORDER BY id DESC LIMIT 1",
             [$room,$revision])->fetchColumn();
         return is_int($existing) ? $existing : $this->capture($room,'manual',$author);
@@ -48,13 +48,16 @@ final readonly class Snapshots
      */
     private function capture(string $room,string $kind,?string $author=null,?\Closure $change=null): int
     {
-        $this->db->charge($room,'snapshot',1,6,60);
-        $usage = $this->db->usage($room);
+        $revision = $this->db->revision($room);
         $this->checkCapacity($room,0);
-        $frames = iterator_to_array($this->db->picture($room),false);
+        $frames = [];
         $bytes = 0;
-        foreach ($frames as $frame) {
+        foreach ($this->db->picture($room) as $frame) {
             $bytes += strlen($frame);
+            if ($bytes > self::MAX_BYTES) {
+                throw new DomainException('Die Zeichnung ist für einen Zwischenstand zu groß.');
+            }
+            $frames[] = $frame;
         }
         $this->checkCapacity($room,$bytes);
         $image = base64_encode(Preview::render($frames));
@@ -65,13 +68,13 @@ final readonly class Snapshots
             'restore'=>'Automatisch vor dem Wiederherstellen',
             default=>'Automatisch vor dem Leeren',
         };
-        return $this->db->write(function () use ($room,$usage,$name,$date,$author,$kind,$image,$bytes,$frames,$change): int {
-            if ($this->db->usage($room)['revision'] !== $usage['revision']) {
+        return $this->db->write(function () use ($room,$revision,$name,$date,$author,$kind,$image,$bytes,$frames,$change): int {
+            if ($this->db->revision($room) !== $revision) {
                 throw new DomainException('Die Leinwand wurde inzwischen geändert. Bitte erneut versuchen.');
             }
             $this->checkCapacity($room,$bytes);
             $id = $this->db->query('INSERT INTO snapshots(room,name,created,author,kind,image,bytes,frames,revision)
-                VALUES(?,?,?,?,?,?,?,?,?) RETURNING id',[$room,$name,$date->getTimestamp(),$author,$kind,$image,$bytes,count($frames),$usage['revision']])->fetchColumn();
+                VALUES(?,?,?,?,?,?,?,?,?) RETURNING id',[$room,$name,$date->getTimestamp(),$author,$kind,$image,$bytes,count($frames),$revision])->fetchColumn();
             if (!is_int($id)) {
                 throw new \RuntimeException('Zwischenstand konnte nicht gespeichert werden.');
             }
@@ -99,13 +102,11 @@ final readonly class Snapshots
         }
     }
 
-    public function frameCount(string $room,int $id): int
+    private function requireEntry(string $room,int $id): void
     {
-        $frames = $this->db->query('SELECT frames FROM snapshots WHERE room=? AND id=? AND frames<=CAST(? AS INTEGER) AND bytes-length(image)<=CAST(? AS INTEGER)',[$room,$id,Storage::MAX_FRAMES,Storage::MAX_BYTES])->fetchColumn();
-        if (!is_int($frames)) {
-            throw new DomainException('Zwischenstand fehlt oder überschreitet das Leinwandlimit.');
+        if (!$this->db->query('SELECT 1 FROM snapshots WHERE room=? AND id=?',[$room,$id])->fetchColumn()) {
+            throw new DomainException('Zwischenstand nicht gefunden.');
         }
-        return $frames;
     }
 
     private function copy(int $id,string $target): void
@@ -115,7 +116,7 @@ final readonly class Snapshots
 
     public function restore(string $room,int $id): void
     {
-        $this->frameCount($room,$id);
+        $this->requireEntry($room,$id);
         $this->capture($room,'restore',change: function () use ($room,$id): void {
             $this->db->clearPicture($room);
             $this->copy($id,$room);
@@ -126,9 +127,8 @@ final readonly class Snapshots
      */
     public function fork(string $room,int $id,array $actor,string $name,int $visibility): string
     {
-        $this->db->charge($room,'fork',1,6,60);
         return $this->db->write(function () use ($room,$id,$actor,$name,$visibility): string {
-            $this->frameCount($room,$id);
+            $this->requireEntry($room,$id);
             $rooms=new Rooms($this->db);
             $target=$rooms->create($actor,$name,false);
             $rooms->visibility($target,$actor,$visibility);

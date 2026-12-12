@@ -28,12 +28,6 @@ final class Room
         if ($title === null || isset($this->watchers[$id])) {
             return false;
         }
-        try {
-            $this->reserveReplay(1);
-        } catch (\DomainException $error) {
-            $send(self::message('text',['text'=>$error->getMessage()]));
-            return false;
-        }
         $this->watchers[$id] = $send;
         $send(self::message('live/title',['title'=>$title]));
         foreach ($this->storage->picture($this->roomId) as $frame) {
@@ -94,9 +88,6 @@ final class Room
         }
         try {
             if ($path === 'user/login') {
-                if (!isset($this->members[$id])) {
-                    $this->reserveReplay(1);
-                }
                 $this->rooms->join($this->roomId,$actor,array_column($this->members,'account'));
                 $this->login($id, $actor['id'], $actor['name'], $actor['superadmin'], $send);
                 return;
@@ -158,7 +149,6 @@ final class Room
                         if ($path==='room/snapshot-save') {
                             $snapshot=$snapshots->save($this->roomId,$actor['name']);
                         } elseif ($path==='room/snapshot-restore') {
-                            $this->reserveReplay(count($this->members)+count($this->watchers),$snapshots->frameCount($this->roomId,$snapshot));
                             $snapshots->restore($this->roomId,$snapshot);
                             $this->replay();
                         }
@@ -203,7 +193,6 @@ final class Room
             return;
         }
         if (($path === 'paint/undo' || $path === 'paint/redo') && $role !== 'viewer') {
-            $this->reserveReplay(count($this->members)+count($this->watchers));
             if ($this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo')) {
                 $this->replay();
             }
@@ -237,8 +226,6 @@ final class Room
                 'positionStart' => $stroke->start,
                 'positionEnd' => $stroke->end,
             ] + $extra);
-            $this->storage->charge($this->roomId,'paint',1,240,1);
-            $this->storage->charge((string)$actor['id'],'artist',1,90,1);
             if (is_string($gesture)) {
                 $this->storage->record($this->roomId,$actor['id'],$gesture,$paint);
             } else {
@@ -248,16 +235,6 @@ final class Room
                 [time(),$this->roomId,$actor['id'],time()-5]);
             $this->broadcast(null, $paint);
         }
-    }
-
-    private function reserveReplay(int $recipients,?int $frames=null): void
-    {
-        $usage = $this->storage->usage($this->roomId);
-        if ($usage['frames'] > Storage::MAX_FRAMES || $usage['bytes'] > Storage::MAX_BYTES) {
-            throw new \DomainException('Der Altbestand überschreitet das Wiedergabelimit.');
-        }
-        $cost = max(512,$frames ?? $usage['frames']) * max(1,$recipients);
-        $this->storage->charge($this->roomId,'replay',$cost,65536,5);
     }
 
     private function replay(): void

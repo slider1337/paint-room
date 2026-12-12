@@ -27,24 +27,19 @@ final class StorageTest extends TestCase
         }
     }
 
-    public function testCanvasBytesAndWorkWindowsAreIsolated(): void
+    public function testActiveCanvasBeyondFormerSizeLimitsSupportsDrawingAndReplay(): void
     {
         $db=new Storage(':memory:');
-        $db->append('main',str_repeat('a',Storage::MAX_BYTES));
-        try {
-            $db->record('main',1,'full','x');
-            self::fail('Canvas limit expected');
-        } catch (DomainException) {
-            self::assertSame(0,$db->query('SELECT count(*) FROM actions')->fetchColumn());
-        }
-        $db->append('other','x');
-        $db->clear('main');
-        $db->append('main','y');
-        self::assertSame(1,$db->usage('main')['bytes']);
-        $db->charge('main','replay',2,2,PHP_INT_MAX);
-        $db->charge('other','replay',1,2,PHP_INT_MAX);
-        $this->expectException(DomainException::class);
-        $db->charge('main','replay',1,2,PHP_INT_MAX);
+        $frame=str_repeat('a',260);
+        $db->write(function () use ($db,$frame): void {
+            for ($i=0; $i<8193; ++$i) {
+                $db->append('main',$frame);
+            }
+        });
+        $db->record('main',1,'next','last');
+        $picture=iterator_to_array($db->picture('main'));
+        self::assertCount(8194,$picture);
+        self::assertSame('last',end($picture));
     }
 
     public function testStableIdentityAndIndependentSessions(): void
