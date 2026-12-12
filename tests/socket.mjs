@@ -122,6 +122,25 @@ test('private room invitation, live spectator and independent canvas', {timeout:
     assert.match(live.color, /^#[a-f0-9]{6}$/);
     const late = await join(id, viewer);
     assert.deepEqual(await late.take('paint'), live);
+    studio.send('room/snapshot-save');
+    const {selected} = await studio.take('room/snapshots');
+    studio.send('room/snapshot-fork',{id:selected,name:'Privater Ableger',visibility:0});
+    const fork = await join((await studio.take('room/open')).id,owner);
+    assert.deepEqual(await fork.take('paint'),live);
+    studio.send('paint/clear',{backup:true});
+    await spectator.take('paint/clear');
+    studio.send('room/snapshot-restore',{id:selected});
+    await spectator.take('paint/clear');
+    assert.deepEqual(await spectator.take('paint'),live);
+    fork.send('room/state');
+    await fork.take('room/state');
+    fork.send('paint',{...stroke,positionEnd:{x:22,y:33}});
+    assert.deepEqual((await fork.take('paint')).positionEnd,{x:22,y:33});
+    const original = await join(id,owner);
+    assert.deepEqual(await original.take('paint'),live);
+    original.send('room/state');
+    while (!original.queue.some(frame=>frame.path==='room/state')) await new Promise(resolve=>setTimeout(resolve,5));
+    assert.ok(!original.queue.some(frame=>frame.path==='paint'));
     other.send('room/state');
     // Inspect the other connection through a same-worker ordering barrier.
     while (!other.queue.some(frame => frame.path === 'room/state')) {

@@ -10,7 +10,7 @@ use JsonException;
 /** @phpstan-import-type Actor from Rooms */
 final class Room
 {
-    /** @var array<int, array{account: int, name: string, send: Closure(string): void}> */
+    /** @var array<int, array{account: int, name: string, superadmin: bool, send: Closure(string): void}> */
     private array $members = [];
 
     /** @var array<int,float> */
@@ -26,6 +26,12 @@ final class Room
     {
         $title = $this->rooms->liveTitle($this->roomId);
         if ($title === null || isset($this->watchers[$id])) {
+            return false;
+        }
+        try {
+            $this->reserveReplay(1);
+        } catch (\DomainException $error) {
+            $send(self::message('text',['text'=>$error->getMessage()]));
             return false;
         }
         $this->watchers[$id] = $send;
@@ -46,7 +52,7 @@ final class Room
         $viewers = $count+count(array_unique($accounts))-count($artists);
         $avatars = array_map(static fn(array $p): array => ['name'=>$p['name'],'color'=>$p['color']],array_slice($artists,0,4));
         $this->storage->query('INSERT OR REPLACE INTO presence(room,artists,viewers,avatars) VALUES(?,?,?,?)',
-            [$this->roomId,count($artists),$viewers,json_encode($avatars,JSON_THROW_ON_ERROR)]);
+            [$this->roomId,count($artists),$viewers,json_encode($avatars,JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR)]);
         if ($count === 0) {
             return;
         }
@@ -88,8 +94,11 @@ final class Room
         }
         try {
             if ($path === 'user/login') {
+                if (!isset($this->members[$id])) {
+                    $this->reserveReplay(1);
+                }
                 $this->rooms->join($this->roomId,$actor,array_column($this->members,'account'));
-                $this->login($id, $actor['id'], $actor['name'], $send);
+                $this->login($id, $actor['id'], $actor['name'], $actor['superadmin'], $send);
                 return;
             }
             if (!isset($this->members[$id])) {
@@ -115,6 +124,46 @@ final class Room
                         $target = $this->rooms->redeem($actor,is_string($token) ? $token : '');
                         $send(self::message('room/open',['id' => $target]));
                         break;
+                    case 'room/visibility':
+                        $this->rooms->visibility($this->roomId,$actor,is_int($options['visibility'] ?? null) ? $options['visibility'] : -1);
+                        $this->refreshAccess();
+                        break;
+                    case 'room/member':
+                        $this->rooms->memberRole($this->roomId,$actor,is_int($options['account'] ?? null) ? $options['account'] : -1,
+                            is_string($options['role'] ?? null) ? $options['role'] : '',array_column($this->members,'account'));
+                        $this->refreshAccess();
+                        break;
+                    case 'room/admin':
+                        $send(self::message($path,['members'=>$this->rooms->members($this->roomId,$actor)]));
+                        break;
+                    case 'room/distribute':
+                        $this->rooms->reassign($this->roomId,$actor);
+                        $this->broadcast(null,self::message('room/refresh'));
+                        break;
+                    case 'room/snapshots':
+                    case 'room/snapshot-save':
+                    case 'room/snapshot-restore':
+                    case 'room/snapshot-fork':
+                        if ($role === 'viewer' || ($path==='room/snapshot-restore' && $role!=='admin')) {
+                            throw new \DomainException('Für diese Aktion fehlt dir die Berechtigung.');
+                        }
+                        $snapshots=new Snapshots($this->storage);
+                        $snapshot=is_int($options['id'] ?? null) ? $options['id'] : -1;
+                        if ($path==='room/snapshot-fork') {
+                            $target=$snapshots->fork($this->roomId,$snapshot,$actor,is_string($options['name'] ?? null) ? $options['name'] : '',
+                                is_int($options['visibility'] ?? null) ? $options['visibility'] : 0);
+                            $send(self::message('room/open',['id'=>$target,'fromSnapshot'=>true]));
+                            break;
+                        }
+                        if ($path==='room/snapshot-save') {
+                            $snapshot=$snapshots->save($this->roomId,$actor['name']);
+                        } elseif ($path==='room/snapshot-restore') {
+                            $this->reserveReplay(count($this->members)+count($this->watchers),$snapshots->frameCount($this->roomId,$snapshot));
+                            $snapshots->restore($this->roomId,$snapshot);
+                            $this->replay();
+                        }
+                        $send(self::message('room/snapshots',['entries'=>$snapshots->entries($this->roomId),'selected'=>$snapshot,'action'=>$path]));
+                        break;
                     case 'room/settings':
                         $this->rooms->configure($this->roomId,$actor,$data);
                         $this->broadcast(null,self::message('room/refresh'));
@@ -135,6 +184,16 @@ final class Room
             $send(self::message('text',['text' => $error->getMessage()]));
             return;
         }
+        try {
+            $this->draw($id,$path,$data,$actor,$role);
+        } catch (\DomainException $error) {
+            $send(self::message('paint/rejected',['text'=>$error->getMessage()]));
+        }
+    }
+
+    /** @param Actor $actor */
+    private function draw(int $id,mixed $path,mixed $data,array $actor,string $role): void
+    {
         if ($path === 'cursor' && $role !== 'viewer' && ($point = Stroke::point($data)) !== null) {
             $now = microtime(true);
             if ($now - ($this->lastCursor[$id] ?? 0) >= 1 / 30) {
@@ -144,16 +203,14 @@ final class Room
             return;
         }
         if (($path === 'paint/undo' || $path === 'paint/redo') && $role !== 'viewer') {
+            $this->reserveReplay(count($this->members)+count($this->watchers));
             if ($this->storage->history($this->roomId,$actor['id'],$path === 'paint/redo')) {
-                $this->broadcast(null,self::message('paint/clear'));
-                foreach ($this->storage->picture($this->roomId) as $frame) {
-                    $this->broadcast(null,$frame);
-                }
+                $this->replay();
             }
             return;
         }
         if ($path === 'paint/clear' && $role === 'admin') {
-            $this->storage->clear($this->roomId);
+            (new Snapshots($this->storage))->clear($this->roomId,!is_array($data) || ($data['backup'] ?? true) !== false);
             $this->broadcast(null, self::message('paint/clear'));
         } elseif ($path === 'paint' && $role !== 'viewer' && ($stroke = Stroke::parse($data)) !== null) {
             $color = $this->rooms->color($this->roomId,$actor['id']);
@@ -180,6 +237,8 @@ final class Room
                 'positionStart' => $stroke->start,
                 'positionEnd' => $stroke->end,
             ] + $extra);
+            $this->storage->charge($this->roomId,'paint',1,240,1);
+            $this->storage->charge((string)$actor['id'],'artist',1,90,1);
             if (is_string($gesture)) {
                 $this->storage->record($this->roomId,$actor['id'],$gesture,$paint);
             } else {
@@ -191,8 +250,44 @@ final class Room
         }
     }
 
+    private function reserveReplay(int $recipients,?int $frames=null): void
+    {
+        $usage = $this->storage->usage($this->roomId);
+        if ($usage['frames'] > Storage::MAX_FRAMES || $usage['bytes'] > Storage::MAX_BYTES) {
+            throw new \DomainException('Der Altbestand überschreitet das Wiedergabelimit.');
+        }
+        $cost = max(512,$frames ?? $usage['frames']) * max(1,$recipients);
+        $this->storage->charge($this->roomId,'replay',$cost,65536,5);
+    }
+
+    private function replay(): void
+    {
+        $this->broadcast(null,self::message('paint/clear'));
+        foreach ($this->storage->picture($this->roomId) as $frame) {
+            $this->broadcast(null,$frame);
+        }
+    }
+
+    private function refreshAccess(): void
+    {
+        if ($this->rooms->liveTitle($this->roomId)===null) {
+            foreach ($this->watchers as $send) {
+                $send(self::message('access/lost'));
+            }
+            $this->watchers=[];
+        }
+        foreach ($this->members as $id=>$member) {
+            $actor=['id'=>$member['account'],'name'=>$member['name'],'superadmin'=>$member['superadmin']];
+            if ($this->rooms->role($this->roomId,$actor)===null) {
+                ($member['send'])(self::message('access/lost'));
+                unset($this->members[$id],$this->lastCursor[$id]);
+            }
+        }
+        $this->broadcast(null,self::message('room/refresh'));
+    }
+
     /** @param Closure(string): void $send */
-    private function login(int $id, int $account, string $name, Closure $send): void
+    private function login(int $id, int $account, string $name, bool $superadmin, Closure $send): void
     {
         if (isset($this->members[$id])) {
             $send(self::message('text', ['text' => 'Already joined.']));
@@ -200,7 +295,7 @@ final class Room
         }
 
         $firstConnection = !in_array($account, array_column($this->members, 'account'), true);
-        $this->members[$id] = ['account' => $account, 'name' => $name, 'send' => $send];
+        $this->members[$id] = ['account' => $account, 'name' => $name, 'superadmin'=>$superadmin, 'send' => $send];
         $this->storage->query('INSERT INTO visits(account,room,visited) VALUES(?,?,?) ON CONFLICT(account,room) DO UPDATE SET visited=excluded.visited',[$account,$this->roomId,time()]);
         $send(self::message('user/login', ['username' => $name]));
         foreach ($this->storage->picture($this->roomId) as $paint) {
@@ -258,6 +353,6 @@ final class Room
     /** @param array<string, mixed>|null $data */
     private static function message(string $path, ?array $data = null): string
     {
-        return json_encode(['path' => $path, 'data' => $data], JSON_THROW_ON_ERROR);
+        return json_encode(['path' => $path, 'data' => $data], JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 }

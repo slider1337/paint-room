@@ -32,7 +32,7 @@ final readonly class EmailAccess
         }
         if ($action === 'register') {
             self::validatePassword($password);
-            if ($name === '' || strlen($name)>160 || ($fields['consent'] ?? '') !== 'yes') {
+            if ($name === '' || preg_match('//u',$name) !== 1 || strlen($name)>160 || ($fields['consent'] ?? '') !== 'yes') {
                 throw new DomainException('Prüfe deinen Anzeigenamen und die Zustimmung.');
             }
         }

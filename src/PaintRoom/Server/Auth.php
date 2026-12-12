@@ -35,19 +35,41 @@ final readonly class Auth
 
     public function handle(Request $request): Response
     {
+        try {
+            return $this->dispatch($request);
+        } catch (\DomainException $error) {
+            return new Response(429, ['Retry-After'=>'60'], $error->getMessage());
+        }
+    }
+
+    private function dispatch(Request $request): Response
+    {
         $path = $request->path();
         $session = $request->cookie(self::SESSION);
         $session = is_string($session) ? $session : '';
         if ($path === '/auth/session' && $request->method() === 'GET') {
             return new Response(200, ['Content-Type' => 'application/json'], json_encode(
-                $this->storage->account($session, $this->adminId), JSON_THROW_ON_ERROR
+                $this->storage->account($session, $this->adminId), JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR
             ));
+        }
+        if ($path==='/auth/invitation' && $request->method()==='POST') {
+            $actor=$this->storage->account($session,$this->adminId);
+            if ($actor===null || $request->header('origin')!==$this->origin) {
+                return new Response(403);
+            }
+            $token=$request->post('token');
+            try {
+                $id=(new Rooms($this->storage))->redeem($actor,is_string($token) ? $token : '');
+                return new Response(200,['Content-Type'=>'application/json'],json_encode(['id'=>$id],JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
+            } catch (\DomainException) {
+                return new Response(410,[],'Diese Einladung ist abgelaufen oder ungültig.');
+            }
         }
         if ($path === '/auth/rooms' && in_array($request->method(),['GET','POST'],true)) {
             $actor = $this->storage->account($session,$this->adminId);
             $rooms = new Rooms($this->storage);
             if ($request->method() === 'GET') {
-                return new Response(200,['Content-Type'=>'application/json'],json_encode($rooms->directory($actor),JSON_THROW_ON_ERROR));
+                return new Response(200,['Content-Type'=>'application/json'],json_encode($rooms->directory($actor),JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
             }
             if ($actor === null || $request->header('origin') !== $this->origin) {
                 return new Response(403);
@@ -58,10 +80,18 @@ final readonly class Auth
                 if ($request->post('visibility') === 'link') {
                     $this->storage->query('UPDATE rooms SET public=2 WHERE id=?',[$id]);
                 }
-                return new Response(201,['Content-Type'=>'application/json'],json_encode(['id'=>$id],JSON_THROW_ON_ERROR));
+                return new Response(201,['Content-Type'=>'application/json'],json_encode(['id'=>$id],JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
             } catch (\DomainException $error) {
                 return new Response(400,[],$error->getMessage());
             }
+        }
+        if ($request->method()==='GET' && preg_match('~^/auth/snapshot/(main|[a-f0-9]{24})/(current|[0-9]+)$~D',$path,$match)) {
+            $actor=$this->storage->account($session,$this->adminId);
+            if ($actor===null || !in_array((new Rooms($this->storage))->role($match[1],$actor),['admin','artist'],true)) {
+                return new Response(403);
+            }
+            $image=$match[2]==='current' ? (new Preview($this->storage))->image($match[1]) : (new Snapshots($this->storage))->thumbnail($match[1],(int)$match[2]);
+            return $image===null ? new Response(404) : new Response(200,['Content-Type'=>'image/webp'],$image);
         }
         if ($request->method()==='GET' && preg_match('~^/auth/preview/(main|[a-f0-9]{24})$~D',$path,$match)) {
             $rooms = new Rooms($this->storage);
@@ -98,7 +128,7 @@ final readonly class Auth
         $clients = ['github' => [$this->clientId, $this->secret]] + $this->credentials;
         if ($path === '/auth/providers' && $request->method() === 'GET') {
             $enabled = array_keys(array_filter($clients, static fn (array $pair): bool => $pair[0] !== '' && $pair[1] !== ''));
-            return new Response(200, ['Content-Type' => 'application/json'], json_encode($enabled, JSON_THROW_ON_ERROR));
+            return new Response(200, ['Content-Type' => 'application/json'], json_encode($enabled, JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR));
         }
         if ($request->method() !== 'GET' || !preg_match('~^/auth/(login|callback)(?:/(google|facebook))?$~D', $path, $parts)) {
             return new Response(404);

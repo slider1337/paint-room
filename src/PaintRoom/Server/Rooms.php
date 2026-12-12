@@ -30,7 +30,7 @@ final readonly class Rooms
         $rows = $this->db->query('SELECT r.id,r.title,r.public,r.owner, (SELECT name FROM accounts WHERE id=r.owner) AS creator,
             (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,
             (SELECT role FROM artists WHERE room=r.id AND account=?) AS membership FROM rooms r WHERE r.public=1 OR r.owner=?
-            OR CAST(? AS INTEGER)=1 OR EXISTS(SELECT 1 FROM artists a WHERE a.room=r.id AND a.account=? AND a.role<>\'observer\') ORDER BY r.title,r.id',
+            OR CAST(? AS INTEGER)=1 OR EXISTS(SELECT 1 FROM artists a WHERE a.room=r.id AND a.account=? AND a.granted=1 AND a.role IN (\'viewer\',\'artist\',\'admin\')) ORDER BY r.title,r.id',
             [$actor['id'],$actor['id'], (int)$actor['superadmin'], $actor['id']])->fetchAll(\PDO::FETCH_ASSOC);
         return $rows;
     }
@@ -43,13 +43,13 @@ final readonly class Rooms
         $id = $actor['id'] ?? -1;
         /** @var list<array<string,mixed>> $rows */
         $rows = $this->db->query("SELECT r.id,r.title,r.public,owner.name AS creator,
-            CASE WHEN r.owner=? OR CAST(? AS INTEGER)=1 THEN 'admin' WHEN a.role='observer' THEN NULL
-                 WHEN r.id='main' AND CAST(? AS INTEGER)>0 THEN 'artist' ELSE a.role END AS role,
+            CASE WHEN r.owner=? OR CAST(? AS INTEGER)=1 THEN 'admin' WHEN a.role IN ('observer','removed') THEN NULL
+                 WHEN a.granted=1 THEN a.role WHEN r.id='main' AND r.public=1 AND CAST(? AS INTEGER)>0 THEN 'artist' WHEN r.public=1 THEN a.role ELSE NULL END AS role,
             (SELECT COUNT(*) FROM artists WHERE room=r.id) AS members,v.visited,v.edited,p.avatars,
             COALESCE(p.artists,0) AS artists,COALESCE(p.viewers,0) AS viewers
             FROM rooms r LEFT JOIN accounts owner ON r.owner=owner.id LEFT JOIN artists a ON a.room=r.id AND a.account=?
             LEFT JOIN visits v ON v.room=r.id AND v.account=? LEFT JOIN presence p ON p.room=r.id
-            WHERE r.public=1 OR r.owner=? OR CAST(? AS INTEGER)=1 OR a.role IN ('artist','viewer')
+            WHERE r.public=1 OR r.owner=? OR CAST(? AS INTEGER)=1 OR (a.granted=1 AND a.role IN ('admin','artist','viewer'))
             ORDER BY v.visited DESC,r.title,r.id",[$id,(int)($actor['superadmin'] ?? false),$id,$id,$id,$id,(int)($actor['superadmin'] ?? false)])->fetchAll(\PDO::FETCH_ASSOC);
         return $rows;
     }
@@ -58,18 +58,23 @@ final readonly class Rooms
     public function create(array $actor, string $title, bool $public): string
     {
         $title = trim($title);
-        if ($title === '' || strlen($title) > 160) {
-            throw new DomainException('Enter a room name of up to 160 bytes.');
+        if ($title === '' || strlen($title) > 160 || preg_match('//u',$title) !== 1) {
+            throw new DomainException('Bitte einen gültigen UTF-8-Raumnamen mit höchstens 160 Bytes eingeben.');
         }
         $id = bin2hex(random_bytes(12));
-        $this->db->query('INSERT INTO rooms(id,title,owner,public) VALUES(?,?,?,?)', [$id,$title,$actor['id'],(int)$public]);
+        $created = $this->db->query('INSERT INTO rooms(id,title,owner,public) SELECT ?,?,?,?
+            WHERE (SELECT COUNT(*) FROM rooms WHERE owner=?)<32 AND (SELECT COUNT(*) FROM rooms)<512',
+            [$id,$title,$actor['id'],(int)$public,$actor['id']])->rowCount();
+        if ($created === 0) {
+            throw new DomainException('Die maximale Raumanzahl ist erreicht.');
+        }
         return $id;
     }
 
     /** @param Actor $actor */
     public function role(string $room, array $actor): ?string
     {
-        $row = $this->db->query('SELECT owner,public,role FROM rooms LEFT JOIN artists ON room=id AND account=? WHERE id=?',
+        $row = $this->db->query('SELECT owner,public,role,granted FROM rooms LEFT JOIN artists ON room=id AND account=? WHERE id=?',
             [$actor['id'],$room])->fetch(\PDO::FETCH_ASSOC);
         if (!is_array($row)) {
             return null;
@@ -77,10 +82,10 @@ final readonly class Rooms
         if ($actor['superadmin'] || $row['owner'] === $actor['id']) {
             return 'admin';
         }
-        if (in_array($row['role'],['viewer','artist'],true)) {
+        if ($row['granted'] === 1 && in_array($row['role'],['admin','viewer','artist'],true)) {
             return $row['role'];
         }
-        return $room === 'main' ? 'artist' : ($row['public'] === 1 ? 'viewer' : null);
+        return $room === 'main' && $row['public'] === 1 && $row['role'] !== 'removed' ? 'artist' : ($row['public'] === 1 ? 'viewer' : null);
     }
 
     /** @param Actor $actor */
@@ -105,7 +110,7 @@ final readonly class Rooms
             }
             $this->db->query("INSERT OR IGNORE INTO artists(room,account,role,color,palette) VALUES(?,?,?,'','[]')",
                 [$row['room'],$actor['id'],$row['role']]);
-            $this->db->query("UPDATE artists SET role=? WHERE room=? AND account=? AND role<>'artist'",[$row['role'],$row['room'],$actor['id']]);
+            $this->db->query("UPDATE artists SET role=CASE WHEN granted=1 AND role IN ('artist','admin') THEN role ELSE ? END,granted=1 WHERE room=? AND account=?",[$row['role'],$row['room'],$actor['id']]);
             if ($row['role'] === 'viewer') {
                 $this->db->query('DELETE FROM invitations WHERE digest=?',[$hash]);
             }
@@ -117,6 +122,75 @@ final readonly class Rooms
     {
         $title = $this->db->query('SELECT title FROM rooms WHERE id=? AND public IN (1,2)',[$room])->fetchColumn();
         return is_string($title) ? $title : null;
+    }
+
+    /** @param Actor $actor */
+    public function visibility(string $room,array $actor,int $visibility): void
+    {
+        if ($this->role($room,$actor) !== 'admin' || !in_array($visibility,[0,1,2],true)) {
+            throw new DomainException('Sichtbarkeit kann nicht geändert werden.');
+        }
+        $this->db->query('UPDATE rooms SET public=? WHERE id=?',[$visibility,$room]);
+    }
+
+    /** @param Actor $actor
+     * @return list<array<string,mixed>>
+     */
+    public function members(string $room,array $actor): array
+    {
+        if ($this->role($room,$actor) !== 'admin') {
+            throw new DomainException('Raumverwaltung ist Raumadmins vorbehalten.');
+        }
+        /** @var list<array<string,mixed>> $rows */
+        $rows = $this->db->query("SELECT a.account,u.name,e.email,a.color,a.palette,
+            CASE WHEN r.owner=a.account THEN 'admin' ELSE a.role END AS role
+            FROM artists a JOIN rooms r ON r.id=a.room JOIN accounts u ON u.id=a.account LEFT JOIN email_accounts e ON e.account=u.id
+            WHERE a.room=? AND a.role<>'removed' AND (a.role<>'observer' OR r.owner=a.account)
+            AND (u.github_id IS NULL OR CAST(u.github_id AS TEXT)<>?) ORDER BY u.name",[$room,getenv('PAINT_ADMIN_GITHUB_ID') ?: ''])->fetchAll(\PDO::FETCH_ASSOC);
+        return $rows;
+    }
+
+    /** @param Actor $actor
+     * @param list<int> $online
+     */
+    public function memberRole(string $room,array $actor,int $account,string $role,array $online): void
+    {
+        $this->db->write(function () use ($room,$actor,$account,$role,$online): void {
+            $members = $this->members($room,$actor);
+            if (!in_array($role,['admin','artist','viewer','removed'],true) || !in_array($account,array_column($members,'account'),true)) {
+                throw new DomainException('Mitglied oder Rolle ungültig.');
+            }
+            $owner = $this->db->query('SELECT owner FROM rooms WHERE id=?',[$room])->fetchColumn();
+            if ($owner === 0 && $role === 'admin') {
+                $this->db->query('UPDATE rooms SET owner=? WHERE id=?',[$account,$room]);
+            }
+            if ($owner === $account && $role !== 'admin') {
+                $next = $this->db->query("SELECT account FROM artists WHERE room=? AND role='admin' AND account<>? ORDER BY account LIMIT 1",[$room,$account])->fetchColumn();
+                if (!is_int($next)) {
+                    throw new DomainException('Mindestens ein Raumadmin muss bleiben.');
+                }
+                $this->db->query('UPDATE rooms SET owner=? WHERE id=?',[$next,$room]);
+            }
+            $this->db->query('UPDATE artists SET role=?,granted=1 WHERE room=? AND account=?',[$role,$room,$account]);
+            if (in_array($role,['viewer','removed'],true)) {
+                $this->db->query("UPDATE artists SET color='',palette='[]' WHERE room=? AND account=?",[$room,$account]);
+            } else {
+                $this->assign($room,$account,$role,$online);
+            }
+        });
+    }
+
+    /** @param Actor $actor */
+    public function reassign(string $room,array $actor): void
+    {
+        if ($this->role($room,$actor) !== 'admin') {
+            throw new DomainException('Nur Raumadmins können Farben verteilen.');
+        }
+        $rules = $this->rules($room);
+        $this->db->write(function () use ($room,$rules): void {
+            $this->db->query("UPDATE artists SET palette='[]',color='' WHERE room=? AND role NOT IN ('viewer','removed')",[$room]);
+            $this->redistribute($room,$rules['size'],$rules['exclusive'],true);
+        });
     }
 
     /** @return Rules */
@@ -168,7 +242,7 @@ final readonly class Rooms
     private function redistribute(string $room, int $size, bool $exclusive, bool $migration = false): void
     {
         /** @var list<array{account:int,color:string,palette:string}> $rows */
-        $rows = $this->db->query("SELECT account,color,palette FROM artists WHERE room=? AND role<>'viewer' ORDER BY account",[$room])->fetchAll(\PDO::FETCH_ASSOC);
+        $rows = $this->db->query("SELECT account,color,palette FROM artists WHERE room=? AND role NOT IN ('viewer','removed') ORDER BY account",[$room])->fetchAll(\PDO::FETCH_ASSOC);
         $taken = [];
         $reserved = [];
         // Reserve existing colors for their owners before filling any gaps.
@@ -221,7 +295,7 @@ final readonly class Rooms
     private function colors(string $room, int $except): array
     {
         $colors = [];
-        foreach ($this->db->query("SELECT palette FROM artists WHERE room=? AND role<>'viewer' AND account<>?",[$room,$except])->fetchAll(\PDO::FETCH_COLUMN) as $json) {
+        foreach ($this->db->query("SELECT palette FROM artists WHERE room=? AND role NOT IN ('viewer','removed') AND account<>?",[$room,$except])->fetchAll(\PDO::FETCH_COLUMN) as $json) {
             /** @var list<string> $palette */
             $palette = json_decode(is_string($json) ? $json : '[]',true,flags: JSON_THROW_ON_ERROR);
             array_push($colors,...$palette);
@@ -245,7 +319,7 @@ final readonly class Rooms
         $donors = [];
         if ($role !== 'viewer' && $rules['exclusive'] && count($used) + $size > count(self::COLORS)) {
             /** @var list<array{account:int,color:string,palette:string}> $rows */
-            $rows = $this->db->query("SELECT account,color,palette FROM artists WHERE room=? AND account<>? AND role<>'viewer' ORDER BY last_active,account",[$room,$id])->fetchAll(\PDO::FETCH_ASSOC);
+            $rows = $this->db->query("SELECT account,color,palette FROM artists WHERE room=? AND account<>? AND role NOT IN ('viewer','removed') ORDER BY last_active,account",[$room,$id])->fetchAll(\PDO::FETCH_ASSOC);
             $occupied = [];
             foreach ($rows as $row) {
                 /** @var list<string> $old */
@@ -312,7 +386,7 @@ final readonly class Rooms
     public function palettes(string $room): array
     {
         /** @var list<array<string,mixed>> $rows */
-        $rows = $this->db->query("SELECT account,name,color,palette,CASE WHEN rooms.owner=account OR role='observer' THEN 'admin' ELSE role END AS role FROM artists JOIN accounts ON accounts.id=account JOIN rooms ON rooms.id=room WHERE room=? ORDER BY name",[$room])->fetchAll(\PDO::FETCH_ASSOC);
+        $rows = $this->db->query("SELECT account,name,color,palette,CASE WHEN rooms.owner=account OR role='observer' THEN 'admin' ELSE role END AS role FROM artists JOIN accounts ON accounts.id=account JOIN rooms ON rooms.id=room WHERE room=? AND role<>'removed' ORDER BY name",[$room])->fetchAll(\PDO::FETCH_ASSOC);
         return $rows;
     }
 }

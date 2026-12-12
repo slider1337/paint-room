@@ -106,10 +106,14 @@ export async function overview(account) {
         el('account-menu').removeAttribute('popovertarget');
         el('account-menu').onclick=()=>location.assign('/');
     }
-    el('overview-logout').onclick=async()=>{await post('/auth/logout',{});location.replace('/');};
+    el('overview-logout').onclick=async()=>{await post('/auth/logout',{});localStorage.removeItem('paint-room-overview');location.replace('/');};
     const response=await fetch('/auth/rooms',{cache:'no-store'});
     if (!response.ok) throw new Error('Die Räume konnten nicht geladen werden.');
     const rooms=await response.json();
+    try {
+        localStorage.setItem('paint-room-overview',JSON.stringify({until:Date.now()+86400000,titles:rooms.map(room=>room.title)}));
+    } catch {}
+
     function card(room,featured) {
         const a=document.createElement('a');
         a.className=featured?'room-card recent':'room-card';
@@ -161,6 +165,7 @@ export async function overview(account) {
     el('room-search').oninput=render;render();
     const modal=el('new-dialog');
     el('new-room').onclick=()=>modal.showModal();
+    if (account && new URLSearchParams(location.search).get('view')==='neu') modal.showModal();
     el('cancel-new').onclick=()=>modal.close();
     el('new-form').onsubmit=async event=>{
         event.preventDefault();

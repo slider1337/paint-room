@@ -16,6 +16,7 @@ if (($argc ?? 1) === 1) {
     Worker::$command = 'start';
 }
 
+TcpConnection::$defaultMaxPackageSize = 16384;
 $worker = new Worker('websocket://' . (getenv('PAINT_LISTEN') ?: '0.0.0.0:8080'));
 $worker->name = 'Paint Room';
 $worker->onWorkerStart = static function (Worker $worker): void {
@@ -26,10 +27,18 @@ $worker->onWorkerStart = static function (Worker $worker): void {
     $admin = getenv('PAINT_ADMIN_GITHUB_ID') ?: '';
     $sessions = [];
     $worker->onWebSocketConnect = static function (TcpConnection $client, Request $request) use ($storage, $directory, $admin, &$rooms, &$sessions): void {
+        if (count($sessions) >= 256) {
+            $client->close("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n",true);
+            return;
+        }
         if (preg_match('~^/live/(main|[a-f0-9]{24})/socket$~D',$request->path(),$match)) {
             $roomId = $match[1];
             if ($directory->liveTitle($roomId) === null) {
                 $client->close("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n",true);
+                return;
+            }
+            if (count(array_keys(array_column($sessions,1),$roomId,true)) >= 32) {
+                $client->close("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n",true);
                 return;
             }
             $rooms[$roomId] ??= new Room($storage,$roomId);
@@ -53,6 +62,10 @@ $worker->onWorkerStart = static function (Worker $worker): void {
             $client->close("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n", true);
             return;
         }
+        if (count(array_keys(array_column($sessions,1),$roomId,true)) >= 32) {
+            $client->close("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n",true);
+            return;
+        }
         $rooms[$roomId] ??= new Room($storage,$roomId);
         $sessions[$client->id] = [$token,$roomId];
     };
@@ -65,7 +78,13 @@ $worker->onWorkerStart = static function (Worker $worker): void {
         $room = $rooms[$roomId];
         if ($token === null) {
             if ($frame === 'watch') {
-                $room->watch($client->id,static function (string $message) use ($client): void { $client->send($message); });
+                if (!$room->watch($client->id,static function (string $message) use ($client): void {
+                    if ($client->send($message) === false) {
+                        $client->close();
+                    }
+                })) {
+                    $client->close();
+                }
             }
             return;
         }

@@ -1,3 +1,4 @@
+import {management} from './management.js';
 import {afterLogin,emailEntry,overview} from './entry.js';
 const form = document.querySelector('#paint-room-login');
 const room = document.querySelector('main');
@@ -21,6 +22,7 @@ let canDraw = false;
 function send(path, data) {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({path, data}));
 }
+const manage=management(roomId,send);
 const colorNames = new Map();
 const copy = await fetch('/design/texte-de.json').then(response => response.json());
 const tokens = getComputedStyle(document.documentElement);
@@ -135,6 +137,7 @@ function selectTool(tool, toggle = false) {
 
 function updateRoom(data) {
     state = data;
+    manage.state(data.role,visibility);
     watchers=data.watchers ?? 0;
     const {role,rules,palettes} = state;
     canDraw = role !== 'viewer';
@@ -145,7 +148,9 @@ function updateRoom(data) {
     element('toolbar').hidden = !canDraw;
     for (const id of ['clear','settings-open']) element(id).hidden = role !== 'admin';
     for (const key of ['pencil','brush','change','exclusive','line','shape','eraser']) element(key).checked = rules[key] ?? true;
-    element('size').value = rules.size;
+    element('color-mode').value=rules.size?'fixed':'free';
+    element('size-label').hidden=!rules.size;
+    element('size').value = rules.size || 3;
     element('size').max = rules.exclusive ? 3 : 6;
     if (rules[activeTool] === false) selectTool('pencil');
     element('invite-open').hidden=role==='viewer';
@@ -231,16 +236,19 @@ function repaint() {
 
 function receive({path,data}) {
     switch (path) {
-    case 'live/title': element('room-name').textContent=data.title; break;
+    case 'live/title': connected();element('room-name').textContent=data.title; break;
     case 'live/count': watchers=data.watchers; presence(); break;
     case 'live/presence':
         online.clear();
         data.artists.forEach(p=>online.set(p.account,p.name));
         watchers=data.viewers;
         state={palettes:data.artists}; presence(); break;
-    case 'room/state': replaying=false; updateRoom(data); break;
-    case 'room/refresh': send('room/state'); break;
-    case 'room/open': location.assign('/?room='+encodeURIComponent(data.id)); break;
+    case 'room/state': connected();replaying=false; updateRoom(data); break;
+    case 'access/lost': location.replace('/'); break;
+    case 'room/admin': manage.members(data.members); break;
+    case 'room/snapshots': manage.entries(data); break;
+    case 'room/refresh': send('room/list');send('room/state'); break;
+    case 'room/open': if (data.fromSnapshot) sessionStorage.setItem('snapshot-created',data.id); location.assign('/?room='+encodeURIComponent(data.id)); break;
     case 'room/invite':
         shareToken=data.token;setInvitation();
         break;
@@ -254,12 +262,14 @@ function receive({path,data}) {
         setInvitation();
         break;
     }
-    case 'text': notify(data.text); status.value=data.text; submit.disabled=false; break;
+    case 'paint/rejected':
+        pending.length=0;gesture=null;repaint();notify(data.text);break;
+    case 'text': manage.error(data.text); if (!element('management').hidden) send('room/state'); notify(data.text); status.value=data.text; submit.disabled=false; break;
     case 'user/login': {
-        const invitation=sessionStorage.getItem('invitation');
-        if (invitation) { sessionStorage.removeItem('invitation'); history.replaceState(null,'','/'); send('room/redeem',{token:invitation}); }
         online.clear(); cursors.clear(); picture.length=pending.length=0; gesture=null; saved=0; replaying=true; repaint();
-        send('room/list'); send('room/state'); form.hidden=true; room.hidden=false; break;
+        send('room/list'); send('room/state'); form.hidden=true; room.hidden= !element('management').hidden;
+        if (sessionStorage.getItem('snapshot-created')===roomId) {sessionStorage.removeItem('snapshot-created');notify('Neuer Raum aus dem Zwischenstand angelegt.');}
+        break;
     }
     case 'user/add': online.set(data.account,data.username); send('room/state'); break;
     case 'user/remove': online.delete(data.account); cursors.delete(data.account); presence(); placeCursors(); break;
@@ -276,11 +286,34 @@ function receive({path,data}) {
         if (!replaying) saved=Date.now();
         break;
     }
-    case 'paint/clear': picture.length=pending.length=0; gesture=null; repaint(); break;
+    case 'paint/clear': manage.refresh();picture.length=pending.length=0; gesture=null; repaint(); break;
     }
 }
 
+let retryTimer, retryDelay=1000, interrupted=false, connecting=false;
+function reconnect() {
+    canDraw=false;gesture=null;pinch=null;touches.clear();pending.length=0;repaint();
+    manage.disconnect();elToolbar(true);
+    interrupted=true;
+    element('network-status').value='Keine Verbindung. Du siehst den letzten Stand – Zeichnen geht wieder, sobald du online bist.';
+    clearTimeout(retryTimer);retryTimer=setTimeout(enterRoom,retryDelay);retryDelay=Math.min(30000,retryDelay*2);
+}
+function elToolbar(disabled) {element('toolbar').inert=disabled; element('menu').disabled=disabled; element('invite-open').disabled=disabled;}
+function connected() {
+    if (!interrupted) return;
+    interrupted=false;retryDelay=1000;clearTimeout(retryTimer);elToolbar(false);
+    element('network-status').value='Wieder verbunden.';
+    setTimeout(()=>{if (!interrupted) element('network-status').value='';},2000);
+}
+window.addEventListener('offline',()=>{
+    if (socket && socket.readyState<WebSocket.CLOSING) {
+        socket.close();reconnect();
+    }
+});
+window.addEventListener('online',()=>{if (interrupted) {clearTimeout(retryTimer);enterRoom();}});
 async function enterRoom() {
+    if (connecting || (interrupted && socket && socket.readyState<WebSocket.CLOSING)) return;
+    connecting=true;
     submit.disabled = true;
     try {
         if (location.hash==='#confirm-facebook') {
@@ -298,7 +331,7 @@ async function enterRoom() {
             socket=new WebSocket(endpoint);
             socket.onopen=()=>{element('live-note').textContent='Du schaust live zu. Neue Striche erscheinen hier sofort.';picture.length=0;repaint();socket.send('watch');};
             socket.onmessage=event=>receive(JSON.parse(event.data));
-            socket.onclose=()=>{element('live-note').textContent='Live-Verbindung getrennt. Erneut verbinden …';setTimeout(enterRoom,5000);};
+            socket.onclose=reconnect;
             return;
         }
         const mail=location.hash.match(/^#(verify|reset)=([a-f0-9]{64})$/);
@@ -308,6 +341,8 @@ async function enterRoom() {
         const account = await response.json();
         if (query.has('public')) {await overview(account);return;}
         if (!account) {
+            localStorage.removeItem('paint-room-overview');room.hidden=true;form.hidden=false;
+            interrupted=false;clearTimeout(retryTimer);element('network-status').value='';
             if (query.has('room')) sessionStorage.setItem('return-room','/?room='+roomId);
             const providers = await fetch('/auth/providers', {cache: 'no-store'});
             if (!providers.ok) throw new Error();
@@ -326,7 +361,21 @@ async function enterRoom() {
             emailEntry();
             return;
         }
-        if (!query.has('room') && !sessionStorage.getItem('invitation')) {
+        const invitation=sessionStorage.getItem('invitation');
+        if (invitation) {
+            const reply=await fetch('/auth/invitation',{method:'POST',body:new URLSearchParams({token:invitation})});
+            if (reply.ok) {
+                sessionStorage.removeItem('invitation');
+                location.replace('/?room='+encodeURIComponent((await reply.json()).id));
+            } else if (reply.status===410) {
+                sessionStorage.removeItem('invitation');
+                history.replaceState(null,'','/');
+                await overview(account);
+                element('directory-error').value=await reply.text();
+            } else throw new Error();
+            return;
+        }
+        if (!query.has('room')) {
             if (sessionStorage.getItem('return-room')) afterLogin();
             else await overview(account);
             return;
@@ -338,26 +387,21 @@ async function enterRoom() {
         socket = new WebSocket(endpoint);
         socket.onopen = () => socket.send(JSON.stringify({path: 'user/login'}));
         socket.onmessage = event => receive(JSON.parse(event.data));
-        socket.onclose = () => {
-            touches.clear(); pinch=null; gesture=null;
-            room.hidden = true;
-            form.hidden = false;
-            submit.disabled = false;
-            status.value = 'Die Verbindung wurde getrennt. Tritt dem Raum erneut bei.';
-        };
+        socket.onclose=reconnect;
     } catch {
+        if (interrupted) {reconnect();return;}
         status.value = 'Verbindung fehlgeschlagen. Versuch es erneut.';
         submit.textContent = 'Erneut versuchen';
         submit.disabled = false;
         form.onsubmit = event => { event.preventDefault(); enterRoom(); };
-    }
+    } finally {connecting=false;}
 }
 
 document.querySelector('#logout').onclick = async () => {
     try {
         const response = await fetch('/auth/logout', {method: 'POST'});
         if (!response.ok) throw new Error();
-        location.replace('/');
+        localStorage.removeItem('paint-room-overview');location.replace('/');
     } catch {
         notify('Abmelden fehlgeschlagen. Versuch es erneut.');
     }
@@ -374,14 +418,14 @@ function point(event) {
 
 const clearDialog = element('clear-dialog');
 element('clear').onclick = () => {
+    element('clear-backup').checked=true;
     clearDialog.returnValue = '';
     clearDialog.showModal();
 };
 clearDialog.addEventListener('close', () => {
     if (element('clear').hidden) return;
-    if (clearDialog.returnValue === 'clear') send('paint/clear');
+    if (clearDialog.returnValue === 'clear') send('paint/clear',{backup:element('clear-backup').checked});
     else {
-        element('actions').showPopover();
         element('clear').focus();
     }
 });
@@ -427,11 +471,13 @@ element('exclusive').onchange=()=>{
     element('size').max=element('exclusive').checked ? 3 : 6;
     element('size').value=Math.min(Number(element('size').value),Number(element('size').max));
 };
-element('save').onclick = () => {
-    const rules={size:Number(element('size').value)};
+element('settings').addEventListener('change',event=>{
+    if (!['pencil','brush','line','shape','eraser','change','exclusive','size','color-mode'].includes(event.target.id)) return;
+    element('size-label').hidden=element('color-mode').value==='free';
+    const rules={size:element('size-label').hidden?0:Number(element('size').value)};
     for (const key of ['pencil','brush','line','shape','eraser','change','exclusive']) rules[key]=element(key).checked;
     send('room/settings',rules);
-};
+});
 for (const [tool,id] of Object.entries(tools)) {
     element(id).onclick = () => selectTool(tool,true);
 }

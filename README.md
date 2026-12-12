@@ -88,3 +88,11 @@ Configure GitHub Actions for this repository:
 Für Transaktionsmails in `/opt/paint-room/auth.env` die Werte `BREVO_API_KEY` und `BREVO_SENDER_EMAIL` hinterlegen. Die Adresse muss in Brevo als Absender freigegeben sein. Der Auth-Container liest beide Variablen beim Start. Ein Bestätigungslink gilt 24 Stunden, ein Passwort-Reset eine Stunde. Nach dem Zurücksetzen laufen die bisherigen Sitzungen ab.
 
 Die Startseite führt angemeldete Personen zur Raumübersicht. Öffentliche Räume können Gäste über `/?public` finden. Ein Raum mit „Nur mit Link“ erscheint ausschließlich für seine Mitglieder in der Übersicht. Sein Zuschau-Link öffnet eine anonyme, nur lesende WebSocket-Verbindung. Mitzeichnen-Links können mehrere angemeldete Personen innerhalb von sieben Tagen verwenden.
+
+### Raumgrenzen und private Mitgliedschaft
+
+Pro Konto sind 32 Räume möglich, insgesamt 512. Eine Leinwand umfasst maximal 8.192 gespeicherte Segmente und 2 MiB Frame-Daten einschließlich rückgängig gemachter Striche. Der Server akzeptiert pro Sekunde bis zu 90 Segmente pro Konto und 240 pro Raum. Pro Raum sind 32 WebSocket-Verbindungen möglich, dienstweit 256. Für Beitritt und Wiedergabe stehen je Raum und Fünfsekundenfenster 65.536 Frame-Zustellungen zur Verfügung. Pro Empfänger werden mindestens 512 Einheiten berechnet.
+
+Ein Raum kann 32 Zwischenstände mit insgesamt 16 MiB Frame- und Vorschaudaten speichern. Identische unveränderte manuelle Stände verwenden dieselbe ID. Pro Raum und Minute sind sechs neue Sicherungsversuche und sechs Fork-Versuche möglich. Eine Vorschau verarbeitet maximal 100.000 Radierer-Vergleichsschritte. Bestehende übergroße Daten bleiben erhalten. Scheitert eine Sicherung, bleiben Leinwand und bisherige Zwischenstände erhalten. Die Zahlen begrenzen Anwendungsdaten, SQLite benötigt zusätzlichen Platz für Tabellen, Indizes und Transaktionen.
+
+Seit dieser Version begründen öffentliche Besuche keine private Mitgliedschaft. Eigentümer, Superadmins und ausdrücklich per Einladung oder Rollenvergabe berechtigte Personen behalten Zugriff. Beim Upgrade werden belegbare Altberechtigungen übernommen. Bei älteren M7/M8-Daten sind frühere Zuschauerrechte und Zeichenrechte im Hauptraum teilweise nicht von öffentlichen Besuchen unterscheidbar. Diese Personen müssen für privaten Zugriff erneut eingeladen oder vom Raumadmin bestätigt werden.

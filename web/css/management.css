@@ -1,0 +1,17 @@
+#management {max-width:1100px;margin:auto;padding:clamp(16px,4vw,48px)}
+#management h1 {margin:20px 0} #management header nav,.manage-heading,.compare {display:flex;align-items:center;gap:12px}
+#management button[aria-pressed=true] {outline:2px solid var(--pr-primary);background:var(--pr-primary-soft)}
+#management header nav {margin-bottom:20px}.manage-heading {justify-content:space-between;margin-bottom:16px}
+#management #settings,#snapshot-detail,#clear-zone {margin:0;padding:20px;background:var(--pr-surface);border:1px solid var(--pr-border);border-radius:16px;max-height:none}
+#settings fieldset,#member-editor {display:grid;gap:8px} #member-editor label {grid-template-columns:1fr minmax(100px,160px);align-items:center}
+.history-grid {display:grid;grid-template-columns:minmax(240px,1fr) 2fr;gap:20px}
+#snapshot-list button {display:grid;grid-template-columns:90px 1fr;width:100%;margin-bottom:8px;text-align:left;justify-content:start;padding:8px;gap:4px 12px}
+#snapshot-list img {grid-row:span 2;width:90px} #snapshot-list small {color:var(--pr-ink-3)}
+#snapshot-detail img,#fork-image,.compare img {width:100%;aspect-ratio:1.6;border-radius:8px;background:var(--pr-page);object-fit:contain}
+.compare figure {margin:0;flex:1;min-width:0}.compare figure:last-child img {border:2px solid var(--pr-primary)}
+#management #clear-zone {margin-top:16px;border-color:var(--pr-danger-border)} #manage-status:not(:empty) {display:block;padding:12px}
+@media(max-width:700px){.history-grid {grid-template-columns:1fr}#snapshot-list {max-height:34vh;overflow:auto}}
+.offline-card {max-width:440px;margin:12vh auto}.offline-card h1 {margin-top:24px}
+#install-card {margin:16px auto;max-width:680px} #install-card button {margin-right:8px}
+#app-update,#network-status:not(:empty) {position:fixed;z-index:4;left:50%;transform:translateX(-50%);background:var(--pr-toast-bg);color:white;padding:10px 16px;border-radius:12px;width:max-content;max-width:94vw}
+#network-status {top:64px} #app-update {bottom:16px}
