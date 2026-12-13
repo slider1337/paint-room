@@ -177,6 +177,15 @@ final class RoomTest extends TestCase
         self::assertCount(1,iterator_to_array($this->storage->picture('main')));
         $this->send(1,'{"path":"paint/undo"}');
         self::assertSame([],iterator_to_array($this->storage->picture('main')));
+        foreach ([1 => true, 2 => false] as $id => $expected) {
+            $this->messages[$id] = [];
+            $this->send($id,'{"path":"room/state"}');
+            $message = $this->messages[$id][0] ?? null;
+            self::assertIsArray($message);
+            $state = $message['data'] ?? null;
+            self::assertIsArray($state);
+            self::assertSame($expected,$state['canRedo'] ?? null);
+        }
         $this->send(1,'{"path":"paint/redo"}');
         self::assertCount(1,iterator_to_array($this->storage->picture('main')));
         $this->send(1,'{"path":"paint/undo"}');

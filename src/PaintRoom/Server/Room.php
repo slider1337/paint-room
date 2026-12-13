@@ -178,6 +178,7 @@ final class Room
                         break;
                     case 'room/state':
                         $send(self::message($path,['role' => $role,'rules' => $this->rooms->rules($this->roomId),
+                            'canRedo' => (bool)$this->storage->query('SELECT 1 FROM actions WHERE room=? AND account=? AND undone=1 LIMIT 1',[$this->roomId,$actor['id']])->fetchColumn(),
                             'watchers' => count($this->watchers),'palettes' => $this->rooms->palettes($this->roomId)]));
                         break;
                 }

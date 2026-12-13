@@ -68,6 +68,8 @@ function notify(message) {
 const mobile = matchMedia('(max-width:599px)');
 const tools = {pencil:'tool-pen', eraser:'tool-erase', line:'tool-line', shape:'tool-shape', brush:'tool-brush', fill:'tool-fill', text:'tool-text'};
 let activeTool = 'pencil';
+let previousTool = 'eraser';
+let restoredAccount;
 let width = 8;
 let currentColor;
 let state;
@@ -121,20 +123,27 @@ function presence() {
 
 function preview() {
     document.body.style.setProperty('--ink',currentColor);
-    document.body.style.setProperty('--dot',Math.max(3,width/2)+'px');
+    document.body.style.setProperty('--dot',Math.min(14,Math.max(4,width*.7))+'px');
     element('ink-name').textContent = (colorNames.get(currentColor) ?? '')+' · '+width+' px';
     const sample = document.querySelector('.sample path');
     sample.setAttribute('stroke',currentColor);
     sample.setAttribute('stroke-width',width);
+    updateToolStatus();
 }
 
 function selectTool(tool, toggle = false) {
     const same = activeTool === tool;
+    if (!same) previousTool = activeTool;
     activeTool = tool;
+    if (!same && accountId != null) {
+        try { localStorage.setItem('paint-tools-'+accountId, JSON.stringify([activeTool,previousTool])); } catch {}
+        element('tool-announcement').textContent = element(tools[tool]).title+' aktiv';
+    }
     for (const [key,id] of Object.entries(tools)) {
         element(id).setAttribute('aria-pressed',String(tool === key));
     }
     element('pen-title').textContent = element(tools[tool]).title;
+    renderToolControls();
     if (toggle && tool !== 'eraser') element('pen').togglePopover(!same || !element('pen').matches(':popover-open'));
 }
 
@@ -156,7 +165,21 @@ function updateRoom(data) {
     element('size-label').hidden=!rules.size;
     element('size').value = rules.size || 3;
     element('size').max = rules.exclusive ? 3 : 6;
-    if (rules[activeTool] === false) selectTool('pencil');
+    if (restoredAccount !== accountId) {
+        restoredAccount = accountId;
+        try {
+            const pair = JSON.parse(localStorage.getItem('paint-tools-'+accountId));
+            if (Array.isArray(pair) && pair.length === 2 && pair[0] !== pair[1] && pair.every(id => Object.hasOwn(tools,id))) {
+                [activeTool,previousTool] = pair;
+            }
+        } catch {}
+    }
+    const allowed = Object.keys(tools).filter(tool => rules[tool] !== false);
+    if (!allowed.includes(activeTool)) activeTool = allowed.includes(previousTool) ? previousTool : allowed[0] ?? 'pencil';
+    if (previousTool === activeTool || !allowed.includes(previousTool)) previousTool = allowed.find(tool => tool !== activeTool);
+    selectTool(activeTool);
+    element('mobile-redo').disabled = !data.canRedo;
+    if (!canDraw) closeToolPanels();
     element('invite-open').hidden=role==='viewer';
     setInvitation();
     const me = palettes.find(p => p.account === accountId);
@@ -316,12 +339,13 @@ function acceptPart(data) {
     }
     transfer=null;
     picture=frames;
-    if (!live && state) updateRoom(state);
+    if (!live && state) { updateRoom(state); send('room/state'); }
     repaint();
     connected();
 }
 
 function receive({path,data}) {
+    if (['paint/sync','paint/rejected','paint/clear'].includes(path)) element('eraser-ring').setAttribute('hidden','');
     if (path.startsWith('paint/')) stopAnimation();
     if (transfer && ['paint','paint/undo','paint/clear'].includes(path)) {
         transfer.events.push({path,data});
@@ -368,6 +392,7 @@ function receive({path,data}) {
     case 'user/remove': online.delete(data.account); cursors.delete(data.account); presence(); placeCursors(); break;
     case 'cursor': if (data.account!==accountId) { cursors.set(data.account,{...data,at:Date.now()}); placeCursors(); } break;
     case 'paint/sync':
+        closeToolPanels();element('tool-status').hidden=true;
         transfer={version:data.version,frames:[],events:[]};canDraw=false;
         pending.length=0;gesture=null;
         break;
@@ -376,6 +401,7 @@ function receive({path,data}) {
     case 'paint/replay-start': replacingPicture=true;break;
     case 'paint/replay-end': replacingPicture=false;repaint();break;
     case 'paint/undo': {
+        if (data.account === accountId) element('mobile-redo').disabled = false;
         const removed=picture.filter(s=>s.account===data.account && s.gesture===data.gesture);
         if (!removed.length) break;
         let keep=0;
@@ -399,6 +425,7 @@ function receive({path,data}) {
     }
     case 'paint': {
         if (replacingPicture) {picture.push(data);break;}
+        if (data.account === accountId) element('mobile-redo').disabled = true;
         const index=pending.findIndex(s=>s.account===data.account && s.gesture===data.gesture && s.positionEnd.x===data.positionEnd.x && s.positionEnd.y===data.positionEnd.y);
         const alreadyDrawn=index===0 && data.type!=='eraser' && !gesture?.preview;
         if (index>=0) pending.splice(index,1);
@@ -410,7 +437,7 @@ function receive({path,data}) {
         if (!replaying) saved=Date.now();
         break;
     }
-    case 'paint/clear': manage.refresh();picture.length=pending.length=0; gesture=null; if (!replacingPicture) repaint(); break;
+    case 'paint/clear': element('mobile-redo').disabled=true; manage.refresh();picture.length=pending.length=0; gesture=null; if (!replacingPicture) repaint(); break;
     }
 }
 
@@ -420,6 +447,7 @@ function disconnected() {
     stopAnimation();
     transfer=null;
     canDraw=false;gesture=null;pinch=null;touches.clear();pending.length=0;
+    closeToolPanels(); element('tool-status').hidden=true; element('eraser-ring').setAttribute('hidden','');
     manage.disconnect();elToolbar(true);
     interrupted=true;
     element('network-status').value='Verbindung unterbrochen. Der letzte Bildstand bleibt sichtbar.';
@@ -588,6 +616,12 @@ for (const button of document.querySelectorAll('[popovertarget=directory]')) {
     button.removeAttribute('popovertarget');
     button.onclick=()=>location.assign(live?'/?public':'/');
 }
+element('palette').addEventListener('click', event => {
+    if (mobile.matches && event.target.matches('input:enabled') && activeTool === 'eraser' && previousTool) {
+        selectTool(previousTool);
+        element('pen').hidePopover();
+    }
+});
 element('palette').onchange = event => {
     send('room/color',{color:event.target.value});
     send('room/state');
@@ -605,7 +639,10 @@ element('settings').addEventListener('change',event=>{
     send('room/settings',rules);
 });
 for (const [tool,id] of Object.entries(tools)) {
-    element(id).onclick = () => selectTool(tool,true);
+    element(id).onclick = () => {
+        if (mobile.matches) chooseMobileTool(tool);
+        else selectTool(tool,true);
+    };
 }
 for (const size of [2,4,8,14,24]) {
     const label=document.createElement('label');
@@ -618,15 +655,121 @@ for (const size of [2,4,8,14,24]) {
     label.append(radio,dot); element('widths').append(label);
 }
 for (const action of ['undo','redo']) element(action).onclick=()=>send('paint/'+action);
-element('extras').addEventListener('beforetoggle',event=>{
-    if (event.newState!=='open') return;
-    element('extras').replaceChildren(...['tool-brush','tool-line','tool-shape','tool-fill','tool-text','redo'].filter(id=>!element(id).hidden).map(id=>{
-        const button=document.createElement('button');
-        button.textContent=element(id).title;
-        button.onclick=()=>{element('extras').hidePopover();element(id).click();};
-        return button;
-    }));
-});
+function closeToolPanels() {
+    element('extras').hidePopover();
+    element('pen').hidePopover();
+}
+
+function chooseMobileTool(tool) {
+    closeToolPanels();
+    selectTool(tool);
+}
+
+function updateToolStatus() {
+    const chip = element('tool-status');
+    const erasing = activeTool === 'eraser';
+    const name = element(tools[activeTool]).title;
+    const color = colorNames.get(currentColor) ?? currentColor ?? '';
+    const detail = erasing ? '×' : color + (['fill','text'].includes(activeTool) ? '' : ' · '+width+' px');
+    chip.classList.toggle('erasing',erasing);
+    chip.classList.toggle('light-ink',['Sonnengelb','Ocker'].includes(color));
+    chip.querySelector('strong').textContent = erasing ? 'Radierer aktiv' : name;
+    chip.querySelector('.status-detail').textContent = detail;
+    chip.querySelector('.status-icon').style.setProperty('--icon',iconUrl(tools[activeTool]));
+    chip.setAttribute('aria-label','Aktives Werkzeug: '+name+(erasing && previousTool
+        ? ' – zurück zu '+element(tools[previousTool]).title : ', '+(erasing ? '' : detail)+' – Palette öffnen'));
+}
+
+function iconUrl(id) {
+    return 'url("'+element(id).querySelector('img').getAttribute('src')+'")';
+}
+
+function renderToolControls() {
+    const chip = element('tool-status');
+    const bar = element('toolbar');
+    const order = mobile.matches
+        ? [tools[activeTool],tools[previousTool],'ink','undo','more-tools'].filter(Boolean)
+        : [...Object.values(tools),'undo','redo','ink','more-tools'];
+    order.forEach((id,index) => {
+        if (bar.children[index] !== element(id)) bar.insertBefore(element(id),bar.children[index]);
+    });
+    chip.hidden = !canDraw || element(tools[activeTool]).hidden;
+    for (const [tool,id] of Object.entries(tools)) {
+        const button = element(id);
+        const recent = tool === previousTool;
+        button.classList.toggle('previous-tool',recent);
+        button.setAttribute('aria-label',mobile.matches
+            ? (recent ? 'Zu '+button.title+' wechseln' : button.title+(tool === activeTool ? ' (aktiv)' : ''))
+            : button.title);
+        const tile = element('tile-'+tool);
+        tile.hidden = button.hidden;
+        tile.classList.toggle('previous-tool',recent);
+        tile.setAttribute('aria-checked',String(tool === activeTool));
+        tile.tabIndex = tool === activeTool ? 0 : -1;
+    }
+    updateToolStatus();
+}
+
+for (const tool of ['pencil','eraser','line','shape','fill','text','brush']) {
+    const id = tools[tool];
+    const tile = document.createElement('button');
+    tile.id = 'tile-'+tool;
+    tile.setAttribute('role','radio');
+    tile.textContent = element(id).title;
+    tile.style.setProperty('--icon',iconUrl(id));
+    tile.onclick = () => { chooseMobileTool(tool); element(id).focus(); };
+    element('tool-grid').append(tile);
+}
+element('tool-grid').onkeydown = event => {
+    const offsets = {ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1};
+    if (!Object.hasOwn(offsets,event.key)) return;
+    event.preventDefault();
+    const tiles = [...event.currentTarget.querySelectorAll('button:not([hidden])')];
+    const next = tiles[(tiles.indexOf(event.target)+tiles.length+offsets[event.key])%tiles.length];
+    next?.focus();
+};
+for (const id of [...Object.values(tools),'ink','undo','more-tools']) {
+    const button = element(id);
+    const label = document.createElement('span');
+    label.className = 'tool-caption';
+    label.textContent = ({ink:'Farbe','more-tools':'Mehr'})[id] ?? button.title;
+    const img = button.querySelector('img');
+    if (img) {
+        const face = document.createElement('span');
+        face.className = 'tool-face';
+        img.replaceWith(face);
+        face.append(img);
+    }
+    button.append(label);
+}
+for (const [panel,trigger] of [['extras','more-tools'],['pen','ink']]) {
+    const button = element(trigger);
+    button.setAttribute('aria-controls',panel);
+    button.setAttribute('aria-expanded','false');
+    element(panel).addEventListener('toggle',event => {
+        button.setAttribute('aria-expanded',String(event.newState === 'open'));
+    });
+}
+element('tool-status').onclick = () => {
+    if (activeTool === 'eraser' && previousTool) chooseMobileTool(previousTool);
+    else element('pen').showPopover();
+};
+element('mobile-redo').onclick = () => {
+    closeToolPanels();
+    element('redo').click();
+};
+mobile.addEventListener('change',() => { closeToolPanels(); renderToolControls(); });
+
+function showEraserRing(event) {
+    if (!mobile.matches || gesture?.tool !== 'eraser') return;
+    const ring = element('eraser-ring');
+    const table = element('table').getBoundingClientRect();
+    const diameter = gesture.width * canvas.getBoundingClientRect().width / canvas.width;
+    ring.style.width = ring.style.height = diameter+'px';
+    ring.style.left = event.clientX-table.left+'px';
+    ring.style.top = event.clientY-table.top+'px';
+    ring.removeAttribute('hidden');
+}
 
 function setView(scale,x,y) {
     zoom=Math.max(0.5,Math.min(4,scale));
@@ -699,18 +842,20 @@ function fingers() {
 }
 canvas.onpointerdown=event=>{
     stopAnimation();
-    if (event.button!==0) return;
+    if (event.button!==0 || (mobile.matches && document.querySelector('#extras:popover-open,#pen:popover-open'))) return;
     canvas.setPointerCapture(event.pointerId);
     touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
     if (touches.size===2) {
+        element('eraser-ring').setAttribute('hidden','');
         gesture=null; repaint();
         pinch={...fingers(),zoom,pan};
         element('hint').hidden=true;
         return;
     }
-    if (touches.size!==1 || !canDraw || pinch) return;
+    if (touches.size!==1 || !canDraw || pinch || element(tools[activeTool]).hidden) return;
     element('pen').hidePopover();
     gesture={id:crypto.randomUUID(),pointer:event.pointerId,start:point(event),tool:activeTool,width,color:currentColor,moved:false};
+    showEraserRing(event);
 };
 canvas.onpointermove=event=>{
     if (touches.has(event.pointerId)) touches.set(event.pointerId,{x:event.clientX,y:event.clientY});
@@ -726,6 +871,7 @@ canvas.onpointermove=event=>{
     const end=point(event);
     if (performance.now()-lastCursor>=34) {send('cursor',end);lastCursor=performance.now();}
     if (gesture?.pointer!==event.pointerId) return;
+    showEraserRing(event);
     if (gesture.tool==='text' || gesture.tool==='fill') return;
     gesture.moved=true;
     if (gesture.tool==='line' || gesture.tool==='shape') {
@@ -743,6 +889,7 @@ textDialog.addEventListener('close',()=>{
 });
 function finish(event,cancelled) {
     if (gesture?.pointer===event.pointerId) {
+        element('eraser-ring').setAttribute('hidden','');
         if (!cancelled) {
             const end=point(event);
             if (gesture.tool==='text') {

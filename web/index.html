@@ -85,6 +85,9 @@
             <canvas id="paint-canvas" width="1600" height="1000" aria-label="Leinwand – hier zeichnen">
             </canvas>
             <div id="cursors"></div>
+            <button id="tool-status" hidden><span class="status-icon"></span><strong></strong><span class="status-detail"></span></button>
+            <svg id="eraser-ring" hidden aria-hidden="true" viewBox="0 0 100 100"><circle cx="50" cy="50" r="50" vector-effect="non-scaling-stroke"/></svg>
+            <span class="visually-hidden" id="tool-announcement" aria-live="polite"></span>
             <small id="hint">
                 Ausschnitt · 2 Finger zum Verschieben
             </small>
@@ -129,7 +132,11 @@
                 +
             </button>
         </div>
-        <section class="popover" id="extras" popover aria-label="Weitere Werkzeuge">
+        <section class="popover" id="extras" role="dialog" popover aria-labelledby="extras-title">
+            <div class="dialog-heading"><h2 id="extras-title">Werkzeuge</h2><button popovertarget="extras" popovertargetaction="hide">Fertig</button></div>
+            <div id="tool-grid" role="radiogroup" aria-label="Zeichenwerkzeug"></div>
+            <p>Das gewählte Werkzeug rückt in der Leiste an den ersten Platz, das vorherige bleibt direkt daneben.</p>
+            <button id="mobile-redo" disabled>Wiederholen</button>
         </section>
         <section class="popover" id="pen" popover aria-labelledby="pen-title">
             <div class="dialog-heading">
