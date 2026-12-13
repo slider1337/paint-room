@@ -231,7 +231,7 @@ final class Room
             if ($gesture !== null) {
                 $width = $data['width'] ?? null;
                 if (!is_string($gesture) || !preg_match('/^[a-zA-Z0-9-]{1,64}$/D',$gesture)
-                    || !in_array($width,[2,4,8,14,24],true)) {
+                    || (!in_array($width,[2,4,8,14,24],true) && !($stroke->tool==='eraser' && $width===68))) {
                     return;
                 }
                 if ($stroke->tool === 'shape') {
