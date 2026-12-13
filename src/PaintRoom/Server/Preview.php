@@ -24,7 +24,7 @@ final readonly class Preview
     {
         $lines = [];
         foreach ($frames as $frame) {
-            /** @var array{data:array{positionStart:array{x:float,y:float},positionEnd:array{x:float,y:float},type:string,color:string,width?:int,account?:int,gesture?:string,text?:string}} $event */
+            /** @var array{data:array{positionStart:array{x:float,y:float},positionEnd:array{x:float,y:float},type:string,color:string,width?:int,account?:int,gesture?:string,text?:string,shape?:string}} $event */
             $event = json_decode($frame,true,flags: JSON_THROW_ON_ERROR);
             $s = $event['data'];
             $factor = isset($s['gesture']) ? 1 : 2;
@@ -51,7 +51,7 @@ final readonly class Preview
             if ($s['type']==='brush' && isset($s['gesture'])) {
                 $width *= 2;
             }
-            $segments = $s['type']==='shape' ? [[$x,$y,$u,$y],[$u,$y,$u,$v],[$u,$v,$x,$v],[$x,$v,$x,$y]] : [[$x,$y,$u,$v]];
+            $segments = $s['type']==='shape' ? self::shapeSegments($s['shape'] ?? 'rectangle',$x,$y,$u,$v) : [[$x,$y,$u,$v]];
             foreach ($segments as $segment) {
                 $lines[$key][] = [...$segment,$width,$s['color'],$s['type'],$s['text'] ?? ''];
             }
@@ -120,6 +120,38 @@ final readonly class Preview
             throw new \RuntimeException('WebP-Vorschau konnte nicht gespeichert werden.');
         }
         return $image;
+    }
+
+    /** @return list<array{float,float,float,float}> */
+    private static function shapeSegments(string $shape,float $x,float $y,float $u,float $v): array
+    {
+        $cx = ($x+$u)/2;
+        if ($shape === 'triangle') {
+            $top = min($y,$v);
+            $base = max($y,$v);
+            return [[$cx,$top,$u,$base],[$u,$base,$x,$base],[$x,$base,$cx,$top]];
+        }
+        if ($shape === 'ellipse' || $shape === 'circle') {
+            $cy = ($y+$v)/2;
+            $rx = abs($u-$x)/2;
+            $ry = abs($v-$y)/2;
+            if ($shape === 'circle') {
+                $rx = $ry = min($rx,$ry);
+            }
+            $segments = [];
+            $a = $cx+$rx;
+            $b = $cy;
+            for ($i=1; $i<=64; ++$i) {
+                $angle = ($i%64)*M_PI/32;
+                $c = $cx+$rx*cos($angle);
+                $d = $cy+$ry*sin($angle);
+                $segments[] = [$a,$b,$c,$d];
+                $a = $c;
+                $b = $d;
+            }
+            return $segments;
+        }
+        return [[$x,$y,$u,$y],[$u,$y,$u,$v],[$u,$v,$x,$v],[$x,$v,$x,$y]];
     }
 
     private static function touches(float $x,float $y,float $u,float $v,float $a,float $b,float $c,float $d,float $radius): bool

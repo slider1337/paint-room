@@ -70,6 +70,9 @@ const tools = {pencil:'tool-pen', eraser:'tool-erase', line:'tool-line', shape:'
 let activeTool = 'pencil';
 let previousTool = 'eraser';
 let restoredAccount;
+const shapePicker = element('shape-picker');
+function selectedShape() { return shapePicker.querySelector(':checked'); }
+shapePicker.onchange = () => updateToolStatus();
 let width = 8;
 let currentColor;
 let state;
@@ -135,6 +138,7 @@ function selectTool(tool, toggle = false) {
     const same = activeTool === tool;
     if (!same) previousTool = activeTool;
     activeTool = tool;
+    shapePicker.hidden = tool !== 'shape';
     if (!same && accountId != null) {
         try { localStorage.setItem('paint-tools-'+accountId, JSON.stringify([activeTool,previousTool])); } catch {}
         element('tool-announcement').textContent = element(tools[tool]).title+' aktiv';
@@ -210,8 +214,21 @@ function updateRoom(data) {
 function segments(stroke) {
     const a=stroke.positionStart, b=stroke.positionEnd;
     if (stroke.type !== 'shape') return [[a,b]];
-    const c={x:b.x,y:a.y}, d={x:a.x,y:b.y};
-    return [[a,c],[c,b],[b,d],[d,a]];
+    const cx=(a.x+b.x)/2, cy=(a.y+b.y)/2;
+    let points;
+    if (stroke.shape === 'triangle') {
+        points = [{x:cx,y:Math.min(a.y,b.y)}, {x:b.x,y:Math.max(a.y,b.y)}, {x:a.x,y:Math.max(a.y,b.y)}];
+    } else if (stroke.shape === 'ellipse' || stroke.shape === 'circle') {
+        let rx=Math.abs(a.x-b.x)/2, ry=Math.abs(a.y-b.y)/2;
+        if (stroke.shape === 'circle') rx=ry=Math.min(rx,ry);
+        points = Array.from({length:64}, (_,i) => {
+            const angle=i*Math.PI/32;
+            return {x:cx+rx*Math.cos(angle),y:cy+ry*Math.sin(angle)};
+        });
+    } else {
+        points = [a,{x:b.x,y:a.y},b,{x:a.x,y:b.y}];
+    }
+    return points.map((point,i) => [point,points[(i+1)%points.length]]);
 }
 
 function distance(p,a,b) {
@@ -668,7 +685,7 @@ function chooseMobileTool(tool) {
 function updateToolStatus() {
     const chip = element('tool-status');
     const erasing = activeTool === 'eraser';
-    const name = element(tools[activeTool]).title;
+    const name = activeTool === 'shape' ? selectedShape().labels[0].textContent.trim() : element(tools[activeTool]).title;
     const color = colorNames.get(currentColor) ?? currentColor ?? '';
     const detail = erasing ? '×' : color + (['fill','text'].includes(activeTool) ? '' : ' · '+width+' px');
     chip.classList.toggle('erasing',erasing);
@@ -830,6 +847,7 @@ element('manual-redraw').onclick=()=>{
 function publish(end, action=gesture, text) {
     const stroke={type:action.tool,color:action.color,width:action.width,gesture:action.id,account:accountId,
         positionStart:action.start,positionEnd:end};
+    if (action.tool==='shape') stroke.shape=action.shape;
     if (text!==undefined) stroke.text=text;
     pending.push(stroke);
     send('paint',stroke);
@@ -855,6 +873,7 @@ canvas.onpointerdown=event=>{
     if (touches.size!==1 || !canDraw || pinch || element(tools[activeTool]).hidden) return;
     element('pen').hidePopover();
     gesture={id:crypto.randomUUID(),pointer:event.pointerId,start:point(event),tool:activeTool,width,color:currentColor,moved:false};
+    if (activeTool==='shape') gesture.shape=selectedShape().value;
     showEraserRing(event);
 };
 canvas.onpointermove=event=>{
@@ -875,7 +894,7 @@ canvas.onpointermove=event=>{
     if (gesture.tool==='text' || gesture.tool==='fill') return;
     gesture.moved=true;
     if (gesture.tool==='line' || gesture.tool==='shape') {
-        gesture.preview={type:gesture.tool,gesture:gesture.id,color:gesture.color,width:gesture.width,
+        gesture.preview={type:gesture.tool,shape:gesture.shape,gesture:gesture.id,color:gesture.color,width:gesture.width,
             account:accountId,positionStart:gesture.start,positionEnd:end};
         repaint();
     } else publish(end);

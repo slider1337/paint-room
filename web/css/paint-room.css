@@ -113,3 +113,7 @@ summary { padding-block: var(--pr-space-3); font-weight: 600; cursor: pointer; }
     .tool-face {display:contents}
     #tool-status,#eraser-ring,.tool-caption {display:none}
 }
+
+#shape-picker {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+#shape-picker label {display:flex;align-items:center;min-height:44px;padding:4px;border-radius:8px;cursor:pointer}
+#shape-picker label:has(:checked) {background:var(--pr-primary-soft);color:var(--pr-primary)}
