@@ -74,6 +74,8 @@ const shapePicker = element('shape-picker');
 function selectedShape() { return shapePicker.querySelector(':checked'); }
 shapePicker.onchange = () => updateToolStatus();
 let width = 8;
+let eraserWidth = 68;
+function toolWidth() { return activeTool === 'eraser' ? eraserWidth : width; }
 let currentColor;
 let state;
 let saved = 0;
@@ -126,11 +128,11 @@ function presence() {
 
 function preview() {
     document.body.style.setProperty('--ink',currentColor);
-    document.body.style.setProperty('--dot',Math.min(14,Math.max(4,width*.7))+'px');
-    element('ink-name').textContent = (colorNames.get(currentColor) ?? '')+' · '+width+' px';
+    document.body.style.setProperty('--dot',Math.min(14,Math.max(4,toolWidth()*.7))+'px');
+    element('ink-name').textContent = (colorNames.get(currentColor) ?? '')+' · '+toolWidth()+' px';
     const sample = document.querySelector('.sample path');
     sample.setAttribute('stroke',currentColor);
-    sample.setAttribute('stroke-width',width);
+    sample.setAttribute('stroke-width',toolWidth());
     updateToolStatus();
 }
 
@@ -139,6 +141,12 @@ function selectTool(tool, toggle = false) {
     if (!same) previousTool = activeTool;
     activeTool = tool;
     shapePicker.hidden = tool !== 'shape';
+    element('width-title').textContent = tool === 'eraser' ? 'Radierdurchmesser' : 'Strichstärke';
+    for (const radio of element('widths').querySelectorAll('input')) {
+        radio.parentElement.hidden = radio.value === '68' && tool !== 'eraser';
+        radio.checked = Number(radio.value) === toolWidth();
+    }
+    if (currentColor) preview();
     if (!same && accountId != null) {
         try { localStorage.setItem('paint-tools-'+accountId, JSON.stringify([activeTool,previousTool])); } catch {}
         element('tool-announcement').textContent = element(tools[tool]).title+' aktiv';
@@ -239,7 +247,8 @@ function distance(p,a,b) {
 
 function touchesStroke(eraser,stroke) {
     const [a,b]=segments(eraser)[0];
-    const radius=(eraser.width+stroke.width)/2;
+    const drawnWidth = stroke.type === 'brush' ? stroke.width*2 : stroke.width;
+    const radius=(eraser.width+drawnWidth)/2;
     const side=(p,q,r)=>(q.x-p.x)*(r.y-p.y)-(q.y-p.y)*(r.x-p.x);
     return segments(stroke).some(([p,q]) =>
         (side(a,b,p)*side(a,b,q)<0 && side(p,q,a)*side(p,q,b)<0)
@@ -444,7 +453,7 @@ function receive({path,data}) {
         if (replacingPicture) {picture.push(data);break;}
         if (data.account === accountId) element('mobile-redo').disabled = true;
         const index=pending.findIndex(s=>s.account===data.account && s.gesture===data.gesture && s.positionEnd.x===data.positionEnd.x && s.positionEnd.y===data.positionEnd.y);
-        const alreadyDrawn=index===0 && data.type!=='eraser' && !gesture?.preview;
+        const alreadyDrawn=index===0 && !gesture?.preview;
         if (index>=0) pending.splice(index,1);
         picture.push(data);
         if (!alreadyDrawn) {
@@ -661,14 +670,20 @@ for (const [tool,id] of Object.entries(tools)) {
         else selectTool(tool,true);
     };
 }
-for (const size of [2,4,8,14,24]) {
+for (const size of [2,4,8,14,24,68]) {
     const label=document.createElement('label');
     const radio=document.createElement('input');
     radio.type='radio'; radio.name='width'; radio.checked=size===width;
     radio.setAttribute('aria-label',size+' px');
-    radio.onchange=()=>{width=size; preview();};
+    radio.value=String(size);
+    label.hidden=size===68;
+    radio.onchange=()=>{
+        if (activeTool==='eraser') eraserWidth=size;
+        else width=size;
+        preview();
+    };
     const dot=document.createElement('i');
-    dot.style.width=dot.style.height=size+'px';
+    dot.style.width=dot.style.height=Math.min(size,32)+'px';
     label.append(radio,dot); element('widths').append(label);
 }
 for (const action of ['undo','redo']) element(action).onclick=()=>send('paint/'+action);
@@ -872,7 +887,7 @@ canvas.onpointerdown=event=>{
     }
     if (touches.size!==1 || !canDraw || pinch || element(tools[activeTool]).hidden) return;
     element('pen').hidePopover();
-    gesture={id:crypto.randomUUID(),pointer:event.pointerId,start:point(event),tool:activeTool,width,color:currentColor,moved:false};
+    gesture={id:crypto.randomUUID(),pointer:event.pointerId,start:point(event),tool:activeTool,width:toolWidth(),color:currentColor,moved:false};
     if (activeTool==='shape') gesture.shape=selectedShape().value;
     showEraserRing(event);
 };
