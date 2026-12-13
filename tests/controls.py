@@ -144,6 +144,20 @@ def check_controls(browser, url, width):
             page.locator("#tool-" + tool).click()
         page.keyboard.press("Escape")
 
+    choose("shape", "Formen")
+    page.locator("#ink").click()
+    expect(page.get_by_role("radio", name="Rechteck")).to_be_checked()
+    page.get_by_role("radio", name="Dreieck").check()
+    page.keyboard.press("Escape")
+    if width == 390:
+        expect(page.locator("#tool-status")).to_contain_text("Dreieck")
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 75, y + 40)
+    page.mouse.up()
+    page.locator("#ink").click()
+    assert any(m["path"] == "paint" and m["data"].get("shape") == "triangle" for m in messages)
+    page.keyboard.press("Escape")
     choose("fill", "Füllen")
     page.mouse.click(x - 25, y + 30)
     pixel = "document.querySelector('canvas').getContext('2d').getImageData(5,5,1,1).data[3]"

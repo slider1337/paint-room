@@ -103,6 +103,21 @@ final class RoomTest extends TestCase
         self::assertSame([$this->stroke(1), $this->stroke(2)], array_slice($this->messages[3], 1, 2));
     }
 
+    public function testSelectedShapeIsBroadcastAndReplayed(): void
+    {
+        $this->login(1,'Alice');
+        $this->login(2,'Bob');
+        $this->messages = [];
+        $stroke = $this->stroke(4);
+        $stroke['data']['type'] = 'shape';
+        $stroke['data'] += ['shape'=>'ellipse','gesture'=>'oval','width'=>8];
+        $this->send(1,json_encode($stroke,JSON_THROW_ON_ERROR));
+        $stroke['data']['account'] = 1;
+        self::assertEquals([$stroke],$this->messages[2]);
+        $this->login(3,'Carol');
+        self::assertEquals($stroke,$this->messages[3][1]);
+    }
+
     public function testContinuousDrawingPersistsEverySegment(): void
     {
         $this->login(1,'Alice');

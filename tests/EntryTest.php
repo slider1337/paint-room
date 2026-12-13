@@ -151,6 +151,19 @@ final class EntryTest extends TestCase
         $directory->redeem($admin,$token);
     }
 
+    public function testPreviewsDistinguishShapesAndKeepLegacyRectangles(): void
+    {
+        $stroke = ['type'=>'shape','gesture'=>'one','width'=>8,'color'=>'#112233',
+            'positionStart'=>['x'=>20,'y'=>30],'positionEnd'=>['x'=>180,'y'=>100]];
+        $legacy = Preview::render([json_encode(['data'=>$stroke],JSON_THROW_ON_ERROR)]);
+        $images = [];
+        foreach (['rectangle','circle','ellipse','triangle'] as $shape) {
+            $images[$shape] = Preview::render([json_encode(['data'=>$stroke+['shape'=>$shape]],JSON_THROW_ON_ERROR)]);
+        }
+        self::assertSame($legacy,$images['rectangle']);
+        self::assertCount(4,array_unique($images));
+    }
+
     public function testRealPreviewWithShapesAndOwnEraser(): void
     {
         $preview=new Preview($this->db);

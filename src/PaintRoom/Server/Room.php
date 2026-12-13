@@ -234,6 +234,13 @@ final class Room
                     || !in_array($width,[2,4,8,14,24],true)) {
                     return;
                 }
+                if ($stroke->tool === 'shape') {
+                    $shape = $data['shape'] ?? 'rectangle';
+                    if (!in_array($shape,['rectangle','circle','ellipse','triangle'],true)) {
+                        return;
+                    }
+                    $extra['shape'] = $shape;
+                }
                 if ($stroke->tool === 'text') {
                     $text = $data['text'] ?? null;
                     if (!is_string($text) || trim($text) === '' || !preg_match('/^[^\p{Cc}]{1,120}$/uD',$text)) {
