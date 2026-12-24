@@ -118,6 +118,24 @@ final class RoomTest extends TestCase
         self::assertEquals($stroke,$this->messages[3][1]);
     }
 
+    public function testEraserDiameterIsBroadcastAndRestoredOnJoin(): void
+    {
+        $this->login(1,'Alice');
+        $this->login(2,'Bob');
+        $this->messages = [];
+        $stroke = $this->stroke(4);
+        $stroke['data'] += ['gesture'=>'pen','width'=>8];
+        $this->send(1,json_encode($stroke,JSON_THROW_ON_ERROR));
+        $stroke['data']['type'] = 'eraser';
+        $stroke['data']['gesture'] = 'erase';
+        $stroke['data']['width'] = 68;
+        $this->send(1,json_encode($stroke,JSON_THROW_ON_ERROR));
+        $stroke['data']['account'] = 1;
+        self::assertEquals($stroke,$this->messages[2][1]);
+        $this->login(3,'Carol');
+        self::assertEquals($stroke,$this->messages[3][2]);
+    }
+
     public function testContinuousDrawingPersistsEverySegment(): void
     {
         $this->login(1,'Alice');

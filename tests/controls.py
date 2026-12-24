@@ -144,6 +144,18 @@ def check_controls(browser, url, width):
             page.locator("#tool-" + tool).click()
         page.keyboard.press("Escape")
 
+    # Erase an actual line by touching beside its midpoint. Sample the bitmap
+    # before and after the server echo, including on the zoomed desktop canvas.
+    sheet = page.locator("canvas").bounding_box()
+    px = int((x + 12 - sheet["x"]) * 1600 / sheet["width"])
+    py = int((y + 5 - sheet["y"]) * 1000 / sheet["height"])
+    alpha = f"document.querySelector('canvas').getContext('2d').getImageData({px},{py},1,1).data[3]"
+    page.wait_for_function(alpha + " > 0")
+    choose("erase", "Radierer")
+    page.mouse.click(x + 12, y + 5 + 25 * sheet["height"] / 1000)
+    page.wait_for_function(alpha + " === 0")
+    assert any(m["path"] == "paint" and m["data"]["type"] == "eraser"
+               and m["data"]["width"] == 68 for m in messages)
     choose("shape", "Formen")
     page.locator("#ink").click()
     expect(page.get_by_role("radio", name="Rechteck")).to_be_checked()
